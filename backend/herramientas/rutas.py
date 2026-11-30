@@ -52,3 +52,25 @@ def url_de_la_api(url: str) -> str:
         f"--url tiene que ser la API en local o la del servidor del laboratorio "
         f"({', '.join(APIS_PERMITIDAS)}): {url!r}"
     )
+
+
+# Los sitios con que habla la prueba de humo (corte final): el local y el del laboratorio. Misma
+# regla que `APIS_PERMITIDAS`: ningún argumento decide a qué servidor se le pide nada.
+SITIOS_PERMITIDOS = (
+    "http://localhost:8080",
+    "http://127.0.0.1:8080",
+    "https://calificacion.iscoutb.dev",
+)
+
+
+def url_del_sitio(url: str) -> str:
+    """La dirección de `SITIOS_PERMITIDOS` igual a `url`, con el mismo criterio que
+    `url_de_la_api`."""
+    pedida = url.rstrip("/")
+    for permitida in SITIOS_PERMITIDOS:
+        if pedida == permitida:
+            return permitida
+    raise SystemExit(
+        f"--sitio tiene que ser el sitio en local o el del servidor del laboratorio "
+        f"({', '.join(SITIOS_PERMITIDOS)}): {url!r}"
+    )

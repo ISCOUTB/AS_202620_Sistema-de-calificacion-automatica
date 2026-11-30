@@ -1,0 +1,71 @@
+{
+  "herramienta": "herramientas/prueba_de_humo.py",
+  "inicio": "2026-11-30T01:08:30.231753+00:00",
+  "contra": "sistema local (API y worker como procesos)",
+  "ok": true,
+  "pasos": [
+    {
+      "paso": "La API responde y dice qué commit sirve",
+      "ok": true,
+      "ms": 3,
+      "detalle": {
+        "revision": "0bc6808996045f8da84264db18b28dfcc5e18c82"
+      }
+    },
+    {
+      "paso": "El docente entra",
+      "ok": true,
+      "ms": 51,
+      "detalle": {
+        "vence": "2026-11-30T13:08:31Z"
+      }
+    },
+    {
+      "paso": "Crea un examen",
+      "ok": true,
+      "ms": 4,
+      "detalle": {
+        "examen_id": "000001",
+        "nombre": "Prueba de humo 2026-11-30 01:08:31"
+      }
+    },
+    {
+      "paso": "Registra y habilita la clave",
+      "ok": true,
+      "ms": 6,
+      "detalle": {
+        "preguntas": 40
+      }
+    },
+    {
+      "paso": "Sube tres hojas",
+      "ok": true,
+      "ms": 23,
+      "detalle": {
+        "humo-todas-bien.jpg": "8d9842b4-d9b2-4ffd-9fc9-70684b5d9ad8",
+        "humo-mitad-bien.jpg": "8a541d69-097e-46cf-b513-841e8cfa7a3d",
+        "humo-ninguna-bien.jpg": "c7dea571-e368-4e9f-a9e5-780d960bb0b0"
+      }
+    },
+    {
+      "paso": "El worker las califica con la nota esperada",
+      "ok": true,
+      "ms": 1013,
+      "detalle": {
+        "humo-todas-bien.jpg": 50,
+        "humo-mitad-bien.jpg": 25,
+        "humo-ninguna-bien.jpg": 0
+      }
+    },
+    {
+      "paso": "El panel cuenta las tres",
+      "ok": true,
+      "ms": 10,
+      "detalle": {
+        "hojas_recibidas": 3,
+        "hojas_con_nota": 3,
+        "aprobados": 1
+      }
+    }
+  ]
+}
