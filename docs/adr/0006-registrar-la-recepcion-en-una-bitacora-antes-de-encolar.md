@@ -1,6 +1,6 @@
 # 0006 — Registrar la recepción en una bitácora antes de encolar
 
-- **Estado:** aceptado
+- **Estado:** aceptado. Su consecuencia «el reintento sigue siendo manual» queda **reemplazada** por [ADR-0032](0032-reencolar-desde-la-api-lo-que-quedo-pendiente-en-la-bitacora.md): desde entonces la API reencola sola lo pendiente
 - **Fecha:** 2026-09-06
 - **Decide:** Josué Ortega De Arco, María Restrepo Licona, Sebastián Cañas Plata, Susana Rosales Castellar
 - **Escenario de calidad relacionado:** [EC-07](../arc42/arc42-template-ES.md#ec-07) (confirmación fiable de recepción del lote)
@@ -122,7 +122,7 @@ Un registro propio del módulo `infraestructura`, escrito **antes** de publicar 
 
 - **Cuesta latencia, y se midió cuánto:** de 0,126 s a 1,744 s en el peor de tres corridas sobre el mismo lote de 200 hojas, catorce veces más lento. Son 400 `fsync`, dos por hoja.
 - Es de un solo proceso. Dos instancias de la API escribiendo el mismo archivo no está soportado, y el sistema todavía corre con una.
-- **El reintento no está automatizado.** `pendientes()` deja el dato listo; consumirlo es trabajo de A-02.
+- **El reintento no está automatizado.** `pendientes()` deja el dato listo; consumirlo es trabajo de A-02. *(Lo consume la API desde [ADR-0032](0032-reencolar-desde-la-api-lo-que-quedo-pendiente-en-la-bitacora.md).)*
 - Agrega un mecanismo que el ADR de persistencia definitiva probablemente reemplace. Es deuda deliberada, con fecha de revisión.
 
 **Por qué se eligió:** es la única alternativa que cubre el defecto medido sin tomar por omisión la decisión que R-06 tiene pendiente, y su costo cabe con holgura en el presupuesto que la primera medición dejó libre.
@@ -167,7 +167,7 @@ Un registro propio del módulo `infraestructura`, escrito **antes** de publicar 
 - **En el camino de fallo el margen es mucho más estrecho, y es lo más frágil de esta decisión.** Con la cola caída desde el principio, el lote de 200 hojas confirma en **7,842 s con un solo intento** contra la cola, dentro del umbral pero con apenas 22 % de margen. Ese margen no lo controla el equipo: lo fija el tiempo que tarda el cliente de Redis en rendirse. Si esa demora subiera por encima de unos 9 s, el escenario se incumpliría en el camino de fallo aunque el código no cambie. La mitigación evidente, fijar un `socket_connect_timeout` corto en `cliente_redis`, **no se tomó en esta decisión**: es una elección de configuración que merece su propio análisis y no cabía en el alcance del reto.
 - **Parte del margen anterior era prestado.** Los 0,126 s de la línea base incluían escrituras que el sistema operativo aún no había llevado al disco: el sistema confirmaba rápido porque no estaba prometiendo nada. Comparar 0,126 con 1,744 compara una promesa débil con una fuerte, y conviene decirlo así.
 - **La bitácora es de un solo proceso.** El día que la API corra en dos instancias sobre el mismo volumen, este adaptador deja de servir. Está escrito en su docstring.
-- **El reintento sigue siendo manual.** Hoy `pendientes()` se consulta; nadie la drena sola. Una hoja pendiente que nadie reintente sigue sin calificarse, aunque ahora al menos se sabe cuál es.
+- ~~**El reintento sigue siendo manual.** Hoy `pendientes()` se consulta; nadie la drena sola. Una hoja pendiente que nadie reintente sigue sin calificarse, aunque ahora al menos se sabe cuál es.~~ **Reemplazado por [ADR-0032](0032-reencolar-desde-la-api-lo-que-quedo-pendiente-en-la-bitacora.md)** (corte final): la prueba de interrupción midió que ninguna hoja pendiente se calificaba, y desde ese ADR la API las reencola cada minuto con su mismo `trabajo_id`.
 - **Ningún automatismo vigila el punto 7.** Que el worker lea la variable correcta no lo comprueba ninguna prueba; se verificó a mano devolviendo el literal y confirmando que las 44 pruebas siguen pasando. Es un hueco declarado, no cerrado.
 
 ### Riesgos y qué los dispararía

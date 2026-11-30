@@ -33,6 +33,8 @@ services:
       - "${BACKEND_PORT:-8000}:8000"
     environment:
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      # Reencolar lo pendiente en la bitácora cada minuto (ADR-0032), como en el servidor.
+      REENCOLAR_PENDIENTES_CADA_SEGUNDOS: ${REENCOLAR_PENDIENTES_CADA_SEGUNDOS:-60}
       # La base de datos (ADR-0027): con ella, la bitácora, los resultados y las revisiones van a
       # Postgres y RUTA_BITACORA, RUTA_RESULTADOS y RUTA_REVISIONES dejan de usarse. Vacía
       # (DATABASE_URL= en el .env), todo vuelve a los archivos del volumen.

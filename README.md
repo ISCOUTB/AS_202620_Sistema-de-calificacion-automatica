@@ -18,11 +18,21 @@ María Del Mar Restrepo Licona (`Mariadelmar-restrepo`) · Susana Marcela Rosale
 |---|---|
 | Sitio (frontend) | https://calificacion.iscoutb.dev |
 | API | https://api-calificacion.iscoutb.dev · salud en `/health` · métricas en `/metricas` |
-| Revisión desplegada | https://calificacion.iscoutb.dev/revision.txt |
+| Revisión desplegada | https://calificacion.iscoutb.dev/revision.txt (el sitio) · `revision` en `/health` (la API, desde ADR-0033) |
 
 En el servidor del laboratorio del curso, desde `deploy/compose.lab.yaml`. El panel lee la rama
 `despliegue`, que el CI publica solo si las pruebas pasan ([ADR-0021](docs/adr/0021-desplegar-en-el-servidor-del-laboratorio-con-el-sitio-compilado-en-el-ci.md)).
 Detalle en [Entorno desplegado, en detalle](#entorno-desplegado-en-detalle).
+
+## Entrega final: la retroalimentación del corte final aplicada
+
+Lo que pidió la evaluación técnica del corte final (25-nov) y lo que el equipo encontró en sus
+propios riesgos abiertos, cada recomendación con su origen, su clasificación (aceptada, rechazada o
+aplazada), su motivo, sus commits y sus ADR: [`docs/entrega-final/`](docs/entrega-final/README.md).
+Los ocho elementos de la entrega están enlazados desde ese índice, con la
+[matriz](docs/entrega-final/matriz-de-retroalimentacion.md), la
+[ausencia de regresiones](docs/entrega-final/regresiones.md) y la
+[retrospectiva](docs/entrega-final/retrospectiva.md).
 
 ## Evidencia del final
 
@@ -60,7 +70,7 @@ La documentación vive en `docs/`. Esta tabla dice dónde está cada cosa.
 
 | Qué | Dónde |
 |---|---|
-| La arquitectura completa | [arc42](docs/arc42/arc42-template-ES.md) · [C4, Niveles 1 a 3](docs/c4/doc-c4.md) · [30 ADR](docs/adr/) |
+| La arquitectura completa | [arc42](docs/arc42/arc42-template-ES.md) · [C4, Niveles 1 a 3](docs/c4/doc-c4.md) · [34 ADR](docs/adr/) |
 | Los aspectos y su trazabilidad | [`docs/aspectos.md`](docs/aspectos.md#tabla-de-trazabilidad) |
 | La lectura y la calificación: EC-01 a EC-04 | [`medicion-lectura-omr.md`](docs/evidencia/medicion-lectura-omr.md) · [`medicion-s14.md`](docs/evidencia/medicion-s14.md), tres repeticiones |
 | La preselección en la revisión | [`preseleccion-omr.md`](docs/evidencia/preseleccion-omr.md) |
@@ -76,6 +86,10 @@ La documentación vive en `docs/`. Esta tabla dice dónde está cada cosa.
 | El contrato de la API y su prueba | [`openapi.json`](docs/contrato/openapi.json) · [`test_contrato.py`](backend/tests/test_contrato.py) · [la prueba que falla](docs/evidencia/prueba-de-contrato-falla.md) |
 | El análisis estático | [SonarQube Cloud](https://sonarcloud.io/summary/new_code?id=ISCOUTB_AS_202620_Sistema-de-calificacion-automatica) · [`hallazgos-y-correcciones.md`](docs/evidencia/hallazgos-y-correcciones.md) |
 | El pipeline | [GitHub Actions](https://github.com/ISCOUTB/AS_202620_Sistema-de-calificacion-automatica/actions) |
+| La recuperación ante una interrupción (corte final) | [`recuperacion-ante-interrupcion.md`](docs/evidencia/recuperacion-ante-interrupcion.md) |
+| La huella del sitio y de la API (corte final) | [`huella-web-y-api.md`](docs/evidencia/huella-web-y-api.md) |
+| La prueba de humo y el SHA servido (corte final) | [`prueba-de-humo.md`](docs/evidencia/prueba-de-humo.md) |
+| El inventario de hallazgos de severidad alta (corte final) | [`inventario-de-hallazgos.md`](docs/evidencia/inventario-de-hallazgos.md) |
 | El uso de IA en la construcción | [`docs/ia.md`](docs/ia.md) |
 
 ## Entorno desplegado, en detalle
@@ -88,7 +102,7 @@ seguridad y borra los volúmenes después del 30-nov-2026.
 | | |
 |---|---|
 | Sitio | https://calificacion.iscoutb.dev |
-| API y *health check* | https://api-calificacion.iscoutb.dev/health → `200 {"status":"ok"}`. La raíz de la API responde 404 porque no existe `GET /` |
+| API y *health check* | https://api-calificacion.iscoutb.dev/health → `200 {"status":"ok","revision":"<sha>"}` (el commit que sirve la API, desde ADR-0033). La raíz de la API responde 404 porque no existe `GET /` |
 | Revisión desplegada | https://calificacion.iscoutb.dev/revision.txt: el commit de `master` que está corriendo, escrito por el CI al compilar el sitio |
 | Comprobación desde fuera de la universidad | 2026-10-29, de 23:30 a 00:05 (−05:00), internet residencial: `/health` con mediana de 0,28 s y p95 de 0,53 s en 30 peticiones; el sitio, CORS y los certificados, bien ([evidencia](docs/evidencia/despliegue-iscoutb.md)) |
 | Infraestructura como código | [`deploy/compose.lab.yaml`](deploy/compose.lab.yaml) (servidor) · [`deploy/sitio/Dockerfile`](deploy/sitio/Dockerfile) · [`docker-compose.yml`](docker-compose.yml) (local) · [`backend/Dockerfile`](backend/Dockerfile) · [`ci.yml`](.github/workflows/ci.yml) |
@@ -547,6 +561,10 @@ El desarrollo sigue Aspect Driven Development (ADD): cada funcionalidad se decla
 | [0028](docs/adr/0028-dar-a-cada-examen-un-dueno-y-un-identificador-distinto-de-su-nombre.md) | Dar a cada examen un dueño y un identificador distinto de su nombre | aceptado |
 | [0029](docs/adr/0029-guardar-los-distractores-que-el-docente-aprueba.md) | Guardar los distractores que el docente aprueba | aceptado |
 | [0030](docs/adr/0030-empezar-el-banco-con-las-preguntas-que-agrega-el-docente.md) | Empezar el banco con las preguntas que agrega el docente | aceptado |
+| [0031](docs/adr/0031-dejar-la-complejidad-de-las-herramientas-y-de-las-pruebas-fuera-del-umbral.md) | Dejar la complejidad de las herramientas y de las pruebas fuera del umbral | aceptado |
+| [0032](docs/adr/0032-reencolar-desde-la-api-lo-que-quedo-pendiente-en-la-bitacora.md) | Reencolar desde la API lo que quedó pendiente en la bitácora | aceptado; reemplaza una consecuencia de 0006 |
+| [0033](docs/adr/0033-publicar-en-health-el-commit-que-sirve-la-api.md) | Publicar en `/health` el commit que sirve la API | aceptado |
+| [0034](docs/adr/0034-comprimir-lo-que-mandan-el-sitio-y-la-api.md) | Comprimir lo que mandan el sitio y la API | aceptado |
 
 Las decisiones de un ADR aceptado no se editan ni se borran: si una decisión cambia, se escribe uno nuevo y el anterior pasa a estado *reemplazado por*. Los ajustes menores que no son de arquitectura, como un enlace roto, se permiten dejando constancia ([ADR-0014](docs/adr/0014-dejar-constancia-del-ajuste-de-enlaces-en-adr-0007.md)).
 
@@ -556,7 +574,7 @@ Las decisiones de un ADR aceptado no se editan ni se borran: si una decisión ca
   estadísticas por curso), A-04 (la clave desde la aplicación) y A-06 (distractores diagnósticos)
   construidos de punta a punta; A-05, en parte: la entrada con sesión y cada examen con su dueño,
   sin los cursos
-- [x] Documentación completa: arc42 (las doce secciones), C4 Niveles 1, 2 y 3, y ADR 0001 a 0030
+- [x] Documentación completa: arc42 (las doce secciones), C4 Niveles 1, 2 y 3, y ADR 0001 a 0034
 - [x] Escenarios de calidad: EC-01 a EC-04 medidos tres veces sobre hojas sintéticas, y EC-07 a
   EC-09 medidos
 - [x] Monolito modular con cola y worker (ADR-0002): acuse, reintentos y lista de fallidos
@@ -572,6 +590,10 @@ Las decisiones de un ADR aceptado no se editan ni se borran: si una decisión ca
   (ADR-0013, ADR-0015 y ADR-0019)
 - [x] Contrato de la API versionado y su prueba en el pipeline; análisis estático y de dependencias
 - [x] Despliegue en el servidor del laboratorio, con el sitio compilado en el CI (ADR-0021)
+- [x] Entrega final: la recuperación ante una interrupción probada con procesos y lo pendiente
+  reencolado solo (ADR-0032); la huella medida y el sitio y la API comprimidos (ADR-0034); el SHA
+  servido en `/health` (ADR-0033) y la prueba de humo en cada push; el inventario de hallazgos
+  (ADR-0031)
 - [ ] Los cursos y su aislamiento (EC-06): hasta entonces, solo hojas sintéticas (AM-02)
 - [ ] Las estadísticas por curso (RF-05) y el banco de preguntas (RF-06)
 - [ ] Calibrar el umbral con hojas escaneadas (R-01, R-04) y medir EC-03 y EC-04 en el servidor (R-37)
@@ -583,12 +605,13 @@ Las decisiones de un ADR aceptado no se editan ni se borran: si una decisión ca
 docs/
 ├── arc42/
 │   └── arc42-template-ES.md                            # documento de arquitectura (arc42)
-├── adr/                                                # 0001 a 0030; el 0001, reemplazado por el 0002, y del 0009 al 0012, por el 0021
+├── adr/                                                # 0001 a 0034; el 0001, reemplazado por el 0002, y del 0009 al 0012, por el 0021
 ├── c4/
 │   └── doc-c4.md                                       # modelo C4 (Niveles 1, 2 y 3)
 ├── contrato/
 │   └── openapi.json                                    # contrato HTTP (OpenAPI 3.1), generado
 ├── despliegue/                                        # estimación de costo y taller de despliegue
+├── entrega-final/                                      # la retroalimentación del corte final: matriz, regresiones y retrospectiva
 ├── evidencia/                                          # las mediciones, los experimentos y el modelo de amenazas
 ├── ficha-problema.md                                   # el problema, usuarios y alcance
 ├── aspectos.md                                         # aspectos y tabla de trazabilidad

@@ -1,0 +1,37 @@
+Commit: 26c2b113d296919a281c634edfbd5995c6883085
+Fecha: 2026-11-30T01:20:26Z
+
+### Prueba de contrato (OpenAPI)
+======================== 11 passed, 2 warnings in 0.62s ========================
+real	0m1.258s
+salida: 0
+
+### Escenario del segundo corte (presupuesto del proveedor de LLM)
+======================== 21 passed, 2 warnings in 0.61s ========================
+real	0m1.153s
+salida: 0
+
+### Modos de fallo de las integraciones (S11)
+======================== 62 passed, 2 warnings in 8.22s ========================
+real	0m8.803s
+salida: 0
+
+### Taller de mensajería (contrato, duplicados y reintentos)
+============================== 23 passed in 2.00s ==============================
+real	0m2.546s
+salida: 0
+
+### Recuperación ante una interrupción (corte final)
+======================== 14 passed, 2 warnings in 6.73s ========================
+real	0m7.370s
+salida: 0
+
+### Suite completa del backend
+================= 766 passed, 2 skipped, 2 warnings in 43.52s ==================
+real	0m44.268s
+salida: 0
+
+### Prueba de humo de punta a punta (API y worker como procesos)
+  "ok": true,
+real	0m2.933s
+salida: 0

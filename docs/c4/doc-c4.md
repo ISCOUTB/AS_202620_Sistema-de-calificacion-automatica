@@ -7,7 +7,7 @@ cambios y no se desincronicen en silencio.
 | | |
 |---|---|
 | **Sistema** | QuantIA, sistema de calificación de exámenes de opción múltiple mediante OMR ([ADR-0008](../adr/0008-renombrar-el-sistema-a-quantia.md)) |
-| **Última actualización** | 2026-11-06 |
+| **Última actualización** | 2026-11-29 (entrega final: ADR-0031 a ADR-0034) |
 | **Niveles completos** | Nivel 1 (Contexto), Nivel 2 (Contenedores) y Nivel 3 (Componentes) |
 | **Notación** | C4 model — [c4model.com](https://c4model.com) · Renderizado con Mermaid `flowchart` |
 | **Documentos relacionados** | [`../arc42/arc42-template-ES.md`](../arc42/arc42-template-ES.md) · [`../adr/`](../adr/) · [`../aspectos.md`](../aspectos.md) |
@@ -16,6 +16,7 @@ cambios y no se desincronicen en silencio.
 | **Taller de mensajería** | La relación 5 del Nivel 2 pasa a entregar al menos una vez: el worker toma con `BLMOVE` a una lista en curso y confirma al terminar, con reintentos y lista de fallidos en el mismo Redis ([ADR-0020](../adr/0020-entregar-los-trabajos-al-menos-una-vez-con-reintentos-y-lista-de-fallidos.md)). El mensaje tiene contrato versionado ([`trabajo-v1.schema.json`](../contrato/trabajo-v1.schema.json)), y la relación 7 empieza a existir: el worker abre la imagen |
 | **Consistencia y caché** | La relación 8 del Nivel 2 deja de ocurrir cuando la misma pregunta ya se pidió: la responde una caché de 24 h en la aplicación web ([ADR-0019](../adr/0019-guardar-en-cache-las-propuestas-de-distractores.md)). En el Nivel 3, `GeneradorConCache` dentro de `autoria` (relaciones 11 y 12), y `ingesta` acuña la identidad de cada hoja, distinta de la de su trabajo ([ADR-0018](../adr/0018-dar-a-la-hoja-una-identidad-propia-y-derivar-su-estado-de-la-bitacora.md), relación 3). Tabla de garantías en [`consistencia-y-cache.md`](../evidencia/consistencia-y-cache.md) |
 | **Modelo de amenazas (S13)** | STRIDE sobre los elementos y las relaciones del Nivel 2 ([modelo de amenazas](../evidencia/modelo-de-amenazas.md)). La primera, AM-01, es la relación 1 llenando el almacén, en el disco que comparten los equipos del servidor: la cierra un presupuesto de carga de 250 hojas por lote y 256 MB por día, más un tope de 100 MB por petición, con 413 o 429 y sin que entre ninguna hoja ([ADR-0022](../adr/0022-poner-un-presupuesto-de-carga-delante-del-almacen.md)). En el Nivel 3, `PresupuestoDeCarga` dentro de `ingesta` y el tope del cuerpo en `api` |
+| **Entrega final (corte final)** | La relación 4 del Nivel 2 gana un camino de vuelta: la aplicación web reencola cada minuto lo que quedó `pendiente_de_encolar` en la bitácora ([ADR-0032](../adr/0032-reencolar-desde-la-api-lo-que-quedo-pendiente-en-la-bitacora.md)); en el Nivel 3, relación 16. La relación 1 viaja comprimida en las dos direcciones que pesan, el sitio y las respuestas JSON ([ADR-0034](../adr/0034-comprimir-lo-que-mandan-el-sitio-y-la-api.md)), y `GET /health` dice qué commit sirve la aplicación web ([ADR-0033](../adr/0033-publicar-en-health-el-commit-que-sirve-la-api.md)). La recuperación de las relaciones 4 y 5 ante una interrupción está medida en [`recuperacion-ante-interrupcion.md`](../evidencia/recuperacion-ante-interrupcion.md), y la huella de la aplicación web, en [`huella-web-y-api.md`](../evidencia/huella-web-y-api.md) |
 | **Lectura y calificación (A-02, A-03)** | La relación 7 del Nivel 2 queda construida: el worker lee la hoja con OpenCV, busca la clave del examen, la califica y guarda el resultado y los recortes en el almacén, por puertos de `infraestructura` ([ADR-0023](../adr/0023-leer-las-hojas-en-posiciones-fijas-y-mandar-a-revision-lo-que-no-se-ve-bien.md)). La relación 3 suma la lectura de las notas y la escritura de lo que resuelve el docente (RF-08). En el Nivel 3, `omr`, `calificacion` y `dashboard` pasan a componentes con código, y `calificacion` corre en los dos contenedores. La base de datos sigue prevista: hasta R-06 los resultados son un archivo en el almacén |
 
 ---
@@ -163,7 +164,7 @@ Los contenedores son cinco: **aplicación web**, **worker de procesamiento**, **
 
 ```mermaid
 ---
-title: "C4 Nivel 2 · Contenedores — QuantIA (2026-08-29)"
+title: "C4 Nivel 2 · Contenedores — QuantIA (2026-11-29)"
 ---
 flowchart TB
     profesor["<b>Profesor / TA</b>
@@ -213,22 +214,25 @@ flowchart TB
     US$0 en la capa gratuita."]
 
     profesor -->|"Gestiona y consulta
-    <b>[HTTPS · JSON · multipart/form-data en la carga]</b>"| web
+    <b>[HTTPS · JSON con gzip · multipart/form-data en la carga]</b>"| web
 
-    web -.->|"Lee y escribe datos
+    web -->|"Escribe la bitácora, las revisiones
+    y los exámenes; lee los resultados
     <b>[SQL · PostgreSQL]</b>"| db
 
     web -->|"Almacena escaneos y revisiones,
     lee notas y recortes
     <b>[Llamada en proceso · puertos del almacén]</b>"| imagenes
 
-    web -->|"Crea trabajos de procesamiento
+    web -->|"Crea trabajos de procesamiento;
+    reencola lo pendiente cada 60 s
     <b>[Redis · RPUSH · JSON]</b>"| cola
 
-    cola -->|"Entrega trabajos pendientes
-    <b>[Redis · BLPOP (timeout 5 s) · JSON]</b>"| worker
+    cola -->|"Entrega trabajos pendientes,
+    al menos una vez
+    <b>[Redis · BLMOVE a en-curso · JSON]</b>"| worker
 
-    worker -.->|"Lee y escribe resultados
+    worker -->|"Escribe los resultados
     <b>[SQL · PostgreSQL]</b>"| db
 
     worker -->|"Lee la hoja y la clave,
@@ -272,10 +276,10 @@ flowchart TB
 
 | # | Origen → Destino | Propósito | Protocolo y formato | Estado |
 |---|---|---|---|---|
-| 1 | Profesor / TA → Aplicación web | Gestiona cursos, bancos de preguntas, exámenes, escaneos y consulta resultados. | HTTPS · frontend Flutter compilado a web · respuestas en JSON; la carga de hojas viaja como `multipart/form-data`. Descrita campo por campo en [`../contrato/openapi.json`](../contrato/openapi.json). | **Construido**. Desde [ADR-0022](../adr/0022-poner-un-presupuesto-de-carga-delante-del-almacen.md), un lote que no cabe en el presupuesto de carga, o una petición de más de 100 MB, se responde con 413 o 429 sin que entre ninguna hoja (amenaza AM-01) |
+| 1 | Profesor / TA → Aplicación web | Gestiona cursos, bancos de preguntas, exámenes, escaneos y consulta resultados. | HTTPS · frontend Flutter compilado a web · respuestas en JSON; la carga de hojas viaja como `multipart/form-data`. Descrita campo por campo en [`../contrato/openapi.json`](../contrato/openapi.json). | **Construido**. Desde [ADR-0022](../adr/0022-poner-un-presupuesto-de-carga-delante-del-almacen.md), un lote que no cabe en el presupuesto de carga, o una petición de más de 100 MB, se responde con 413 o 429 sin que entre ninguna hoja (amenaza AM-01). Desde [ADR-0034](../adr/0034-comprimir-lo-que-mandan-el-sitio-y-la-api.md), el sitio y las respuestas JSON de más de 1 KB viajan con gzip, y desde [ADR-0033](../adr/0033-publicar-en-health-el-commit-que-sirve-la-api.md), `GET /health` dice qué commit responde |
 | 2 | Aplicación web → Base de datos | Consulta y persiste la información estructurada de QuantIA. | SQL sobre PostgreSQL | **Construido** desde [ADR-0027](../adr/0027-guardar-los-registros-en-postgres-detras-de-los-mismos-puertos.md): la bitácora de recepción y las revisiones se escriben ahí, y los resultados se leen de ahí. |
 | 3 | Aplicación web → Almacén de imágenes | Almacena las hojas de respuesta escaneadas. Desde A-03, también lee el registro de resultados y los recortes, lista las claves y escribe lo que resuelve el docente. | Llamada en proceso al puerto `AlmacenDeImagenes`, no una API de objetos. El adaptador actual escribe los bytes en un volumen local. Desde A-03, también por `LectorDeResultados`, `CatalogoDeClaves` y el registro de revisiones, del que la aplicación web es el único escritor: archivos de solo agregado en el mismo volumen ([ADR-0023](../adr/0023-leer-las-hojas-en-posiciones-fijas-y-mandar-a-revision-lo-que-no-se-ve-bien.md)). | **Construido**, con adaptadores provisionales (riesgo R-06). |
-| 4 | Aplicación web → Cola de trabajos | Crea los trabajos que deben ser procesados de forma asíncrona. | Redis · `RPUSH` sobre una lista · JSON con la forma `{"id": ..., "payload": {...}}`; desde la S11, la aplicación web espera a Redis 2 s para conectar y 2 s para responder, sin reintentos del cliente ([ADR-0016](../adr/0016-acotar-la-espera-de-la-cola-y-hacer-idempotente-al-worker.md)) | **Construido**. Si la cola no responde o responde tarde, la hoja queda `pendiente_de_encolar` en la bitácora (ADR-0006) |
+| 4 | Aplicación web → Cola de trabajos | Crea los trabajos que deben ser procesados de forma asíncrona. | Redis · `RPUSH` sobre una lista · JSON con la forma `{"id": ..., "payload": {...}}`; desde la S11, la aplicación web espera a Redis 2 s para conectar y 2 s para responder, sin reintentos del cliente ([ADR-0016](../adr/0016-acotar-la-espera-de-la-cola-y-hacer-idempotente-al-worker.md)) | **Construido**. Si la cola no responde o responde tarde, la hoja queda `pendiente_de_encolar` en la bitácora (ADR-0006). **Desde [ADR-0032](../adr/0032-reencolar-desde-la-api-lo-que-quedo-pendiente-en-la-bitacora.md)**, la aplicación web vuelve a publicar cada 60 s, con su mismo `trabajo_id`, lo que la bitácora tiene sin encolar: antes nadie lo hacía y esas hojas no se calificaban ([medición](../evidencia/recuperacion-ante-interrupcion.md)) |
 | 5 | Cola de trabajos → Worker de procesamiento | Entrega los trabajos pendientes para su procesamiento. | Redis · `BLPOP`, bloqueante con timeout de 5 s · el mismo JSON; desde la S11, el worker espera 10 s al socket y procesa cada `id` una sola vez, con `SET trabajo-visto:<id> NX EX` ([ADR-0016](../adr/0016-acotar-la-espera-de-la-cola-y-hacer-idempotente-al-worker.md)). Desde el taller de mensajería, `BLMOVE` a `procesamiento:en-curso` con acuse (`LREM`) al terminar, reintentos en `procesamiento:reintentos` (5, 10 y 20 s) y `procesamiento:fallidos`; mensaje con contrato versionado, [`trabajo-v1.schema.json`](../contrato/trabajo-v1.schema.json) ([ADR-0020](../adr/0020-entregar-los-trabajos-al-menos-una-vez-con-reintentos-y-lista-de-fallidos.md)) | **Construido**. Sin acuse de recibo: un worker que muere después del `BLPOP` pierde el trabajo (R-22). **Desde ADR-0020, al menos una vez**: lo que queda en curso vuelve a la cola al arrancar (R-22 cerrado) |
 | 6 | Worker de procesamiento → Base de datos | Consulta información necesaria y persiste las calificaciones y resultados del procesamiento. | SQL sobre PostgreSQL | **Construido** desde ADR-0027: el worker guarda ahí cada resultado. Las imágenes y las claves siguen en el almacén (relación 7). |
 | 7 | Worker de procesamiento → Almacén de imágenes | Recupera las hojas escaneadas que debe procesar. Desde A-02 y A-03, lee también la clave del examen y guarda el resultado de cada hoja y el recorte de cada pregunta dudosa. | Llamada en proceso: `AlmacenDeImagenes.leer` y `guardar` (los recortes, en PNG), `FuenteDeClaves` (un JSON por examen) y `RegistroDeResultados` (un archivo de solo agregado con `fsync` por línea, del que el worker es el único escritor) | **Construido.** Desde ADR-0020 el worker abre la imagen, y si no se puede leer, reintenta y termina en la lista de fallidos. Desde [ADR-0023](../adr/0023-leer-las-hojas-en-posiciones-fijas-y-mandar-a-revision-lo-que-no-se-ve-bien.md) la lee y la califica: una hoja que no se puede leer queda `ILEGIBLE` con su motivo, sin reintento |
@@ -293,7 +297,7 @@ Estas notas explican **por qué** se han separado los diferentes contenedores y 
 
 **Por qué el almacén de imágenes está separado de la base de datos.** Las hojas de respuesta escaneadas son archivos binarios y no forman parte de la información estructurada de QuantIA. Por ello, se almacenan en un contenedor de almacenamiento independiente. La base de datos está prevista para conservar la información estructurada y las referencias necesarias para relacionar cada archivo con su examen correspondiente.
 
-**Por qué la base de datos aparece como contenedor.** La base de datos forma parte de la infraestructura necesaria para operar QuantIA y está prevista para ser utilizada directamente por los contenedores de la aplicación web y del worker. Hoy el contenedor se levanta, pero no tiene esquema y ningún componente lo consulta. En el Nivel 1 permanece oculta porque es una parte interna del sistema; en este nivel se muestra para explicar cómo se persistirá la información.
+**Por qué la base de datos aparece como contenedor.** La base de datos forma parte de la infraestructura necesaria para operar QuantIA y está prevista para ser utilizada directamente por los contenedores de la aplicación web y del worker. Desde [ADR-0027](../adr/0027-guardar-los-registros-en-postgres-detras-de-los-mismos-puertos.md) tiene esquema y lo usan la aplicación web y el worker, detrás de los mismos puertos que antes escribían en el almacén. En el Nivel 1 permanece oculta porque es una parte interna del sistema; en este nivel se muestra para explicar cómo se persistirá la información.
 
 **Por qué el profesor interactúa únicamente con la aplicación web.** El profesor es el único usuario humano de QuantIA (RNF-05). No interactúa directamente con la base de datos, la cola, el worker ni el almacén de imágenes. La aplicación web actúa como punto de entrada para sus operaciones.
 
@@ -475,7 +479,8 @@ flowchart TB
     manda el token en cada petición
     <b>[HTTPS · JSON · Bearer]</b>"| api
 
-    api -->|"recibir_lote()"| ingesta
+    api -->|"recibir_lote();
+    reencolar_pendientes() cada 60 s"| ingesta
     api -->|"Construye almacén, bitácora,
     registros y cliente de cola"| infraestructura
     api -->|"proponer_distractores();
@@ -489,7 +494,8 @@ flowchart TB
     autenticar(), leer_sesion()"| identidad
 
     ingesta -->|"Puertos AlmacenDeImagenes
-    y BitacoraDeRecepcion; publicar()"| infraestructura
+    y BitacoraDeRecepcion; publicar();
+    pendientes()"| infraestructura
     dashboard -->|"nota_vigente()"| calificacion_web
     dashboard -->|"LectorDeResultados
     y LectorDeRevisiones"| infraestructura
@@ -605,8 +611,8 @@ flowchart TB
 
 | Componente | Contenedor | Responsabilidad | Requisitos | Estado |
 |---|---|---|---|---|
-| `api` | Web | Entrada HTTP: `GET /health`, `POST /examenes/{examen_id}/hojas`, `POST /distractores` y `GET /metricas`; desde A-02 y A-03, `GET /examenes`, `GET /examenes/{examen_id}/resultados`, `GET /examenes/{examen_id}/revision`, `POST /examenes/{examen_id}/hojas/{hoja_id}/revision` y el recorte de cada pregunta en revisión. Desde ADR-0025, `POST /sesion`; desde ADR-0026, la clave (`GET` y `PUT /examenes/{examen_id}/clave` y su habilitación); y desde ADR-0028, `POST /examenes` y `GET /examenes/{examen_id}/panel`, y toda ruta de un examen comprueba que sea del docente de la sesión (`examen_de_la_sesion`); desde ADR-0029, `PUT` y `GET /distractores/guardados` y `DELETE /distractores/guardados/{llave}`; desde ADR-0030, `GET` y `POST /preguntas` y `DELETE /preguntas/{llave}`. Construye por petición el almacén, la bitácora, los registros y el cliente de cola; el presupuesto del proveedor lo crea una sola vez, al arrancar, porque tiene que recordar de una solicitud a la siguiente (ADR-0015). Publica el contrato ([`openapi.json`](../contrato/openapi.json), 3.1.0, diecisiete rutas). La caché de propuestas también la crea una sola vez, por la misma razón (ADR-0019), y el presupuesto de carga (ADR-0022). Ningún cuerpo de petición pasa de 100 MB: lo corta un middleware por dentro de CORS (ADR-0022). | RF-01, RF-05, RF-08, RF-11 | Construido: [`backend/api/main.py`](../../backend/api/main.py) |
-| `ingesta` | Web | Valida extensión y firma de bytes, almacena, acuña el trabajo, lo registra en la bitácora y lo publica ([ADR-0006](../adr/0006-registrar-la-recepcion-en-una-bitacora-antes-de-encolar.md)). Acuña también la identidad de cada hoja, `hoja_id`, distinta de la de su trabajo ([ADR-0018](../adr/0018-dar-a-la-hoja-una-identidad-propia-y-derivar-su-estado-de-la-bitacora.md)). Antes de leer la primera hoja, el lote entero tiene que caber en el presupuesto de carga (`PresupuestoDeCarga`, [ADR-0022](../adr/0022-poner-un-presupuesto-de-carga-delante-del-almacen.md)). | RF-01 | Construido: [`backend/ingesta/recepcion.py`](../../backend/ingesta/recepcion.py) |
+| `api` | Web | Entrada HTTP: `GET /health`, `POST /examenes/{examen_id}/hojas`, `POST /distractores` y `GET /metricas`; desde A-02 y A-03, `GET /examenes`, `GET /examenes/{examen_id}/resultados`, `GET /examenes/{examen_id}/revision`, `POST /examenes/{examen_id}/hojas/{hoja_id}/revision` y el recorte de cada pregunta en revisión. Desde ADR-0025, `POST /sesion`; desde ADR-0026, la clave (`GET` y `PUT /examenes/{examen_id}/clave` y su habilitación); y desde ADR-0028, `POST /examenes` y `GET /examenes/{examen_id}/panel`, y toda ruta de un examen comprueba que sea del docente de la sesión (`examen_de_la_sesion`); desde ADR-0029, `PUT` y `GET /distractores/guardados` y `DELETE /distractores/guardados/{llave}`; desde ADR-0030, `GET` y `POST /preguntas` y `DELETE /preguntas/{llave}`. Construye por petición el almacén, la bitácora, los registros y el cliente de cola; el presupuesto del proveedor lo crea una sola vez, al arrancar, porque tiene que recordar de una solicitud a la siguiente (ADR-0015). Publica el contrato ([`openapi.json`](../contrato/openapi.json), 3.2.0, diecisiete rutas). Desde el corte final, `GET /health` devuelve también el commit que sirve ([ADR-0033](../adr/0033-publicar-en-health-el-commit-que-sirve-la-api.md)), las respuestas JSON de más de 1 KB van con gzip ([ADR-0034](../adr/0034-comprimir-lo-que-mandan-el-sitio-y-la-api.md)) y un hilo reencola lo pendiente en la bitácora ([ADR-0032](../adr/0032-reencolar-desde-la-api-lo-que-quedo-pendiente-en-la-bitacora.md)). La caché de propuestas también la crea una sola vez, por la misma razón (ADR-0019), y el presupuesto de carga (ADR-0022). Ningún cuerpo de petición pasa de 100 MB: lo corta un middleware por dentro de CORS (ADR-0022). | RF-01, RF-05, RF-08, RF-11 | Construido: [`backend/api/main.py`](../../backend/api/main.py) |
+| `ingesta` | Web | Valida extensión y firma de bytes, almacena, acuña el trabajo, lo registra en la bitácora y lo publica ([ADR-0006](../adr/0006-registrar-la-recepcion-en-una-bitacora-antes-de-encolar.md)). Acuña también la identidad de cada hoja, `hoja_id`, distinta de la de su trabajo ([ADR-0018](../adr/0018-dar-a-la-hoja-una-identidad-propia-y-derivar-su-estado-de-la-bitacora.md)). Antes de leer la primera hoja, el lote entero tiene que caber en el presupuesto de carga (`PresupuestoDeCarga`, [ADR-0022](../adr/0022-poner-un-presupuesto-de-carga-delante-del-almacen.md)). Desde el corte final, reencola lo que la bitácora tiene sin encolar, con su mismo `trabajo_id` (`reencolar_pendientes`, [ADR-0032](../adr/0032-reencolar-desde-la-api-lo-que-quedo-pendiente-en-la-bitacora.md)). | RF-01 | Construido: [`backend/ingesta/recepcion.py`](../../backend/ingesta/recepcion.py), [`backend/ingesta/reencolado.py`](../../backend/ingesta/reencolado.py) |
 | `autoria` | Web | Banco de preguntas y clave, habilitación explícita del examen y, opcionalmente, distractores diagnósticos con apoyo de un LLM ([ADR-0004](../adr/0004-quitar-validacion-simbolica-obligatoria-de-la-clave.md), [ADR-0005](../adr/0005-acotar-el-llm-a-la-generacion-de-distractores-diagnosticos.md), [ADR-0013](../adr/0013-consumir-groq-detras-de-un-puerto-y-degradar-sin-bloquear-la-autoria.md)). | RF-06, RF-07, RF-11 | Construido en parte: los distractores diagnósticos (A-06) en [`backend/autoria/distractores.py`](../../backend/autoria/distractores.py) y [`proveedor_llm.py`](../../backend/autoria/proveedor_llm.py), y el presupuesto del proveedor (segundo corte) en [`presupuesto.py`](../../backend/autoria/presupuesto.py); la clave y su habilitación desde ADR-0026 (A-04); el banco, previsto. La caché de propuestas, en [`cache.py`](../../backend/autoria/cache.py) (ADR-0019). Desde A-03, la lista de exámenes que tienen clave, sin las respuestas, en [`examenes.py`](../../backend/autoria/examenes.py); desde ADR-0028, cada examen con su dueño, en el mismo archivo; desde ADR-0029, los distractores que el docente aprueba, en [`distractores_guardados.py`](../../backend/autoria/distractores_guardados.py); desde ADR-0030, las preguntas que agrega, en [`preguntas_del_docente.py`](../../backend/autoria/preguntas_del_docente.py) |
 | `dashboard` | Web | Resultados y agregaciones por curso, examen y pregunta; alertas de revisión. | RF-05, RF-08 | Construido en parte (A-03): la nota vigente de cada hoja, sin el código del estudiante, en [`resultados.py`](../../backend/dashboard/resultados.py), y las preguntas en revisión con su recorte, sin la respuesta correcta, en [`revision.py`](../../backend/dashboard/revision.py). Desde ADR-0028, las cifras de cada examen, en [`panel.py`](../../backend/dashboard/panel.py). Las agregaciones por curso, previstas |
 | `identidad` | Web y Worker | Autenticación, roles y aislamiento de datos por curso. | RF-09, RF-10 | Construido en parte (A-05, ADR-0025): las contraseñas, el token y la lista de docentes, en [`identidad/`](../../backend/identidad/). Los roles y el aislamiento por curso, previstos |
@@ -634,6 +640,7 @@ flowchart TB
 | 13 | `worker` → `infraestructura` → Almacén de imágenes | Busca la clave del examen y guarda el resultado de la hoja y el recorte de cada pregunta dudosa | Llamada en proceso a `FuenteDeClaves`, `RegistroDeResultados` y `AlmacenDeImagenes`; lectura y escritura en el volumen | Construido (A-02, A-03) |
 | 14 | `api` → `dashboard` → `calificacion` | Arma las notas por hoja y las preguntas en revisión, con la nota vigente que calcula `calificacion` | Llamada en proceso; `dashboard` lee por `LectorDeResultados` y `LectorDeRevisiones` | Construido (A-03) |
 | 15 | `api` → `calificacion` → `infraestructura` | `resolver_preguntas()`: comprueba que cada pregunta siga por revisar, recalcula y registra cada resolución con el nombre y la hora | Llamada en proceso; escribe por el registro de revisiones, del que la aplicación web es el único escritor | Construido (RF-08) |
+| 16 | `api` → `ingesta` → `infraestructura` | `reencolar_pendientes()`: en un hilo de la aplicación web, al arrancar y cada `REENCOLAR_PENDIENTES_CADA_SEGUNDOS` (60 en el servidor), lee de la bitácora las entradas sin encolar y publica el trabajo de cada una con su mismo `trabajo_id` (`publicar_y_confirmar`, el paso de la carga). Espera si hay un lote recibiéndose y deja pendiente la hoja cuya imagen ya no está | Llamada en proceso; `BitacoraDeRecepcion.pendientes()` y Redis · `RPUSH` | Construido ([ADR-0032](../adr/0032-reencolar-desde-la-api-lo-que-quedo-pendiente-en-la-bitacora.md)) |
 
 ### Notas de modelado
 

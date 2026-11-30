@@ -38,7 +38,7 @@ from infraestructura.bitacora import BitacoraEnDisco
 from infraestructura.consumo import clave_en_curso, clave_fallidos, clave_reintentos
 from infraestructura.modelo import ArchivoCargado
 from infraestructura.resultados import ResultadosEnDisco
-from ingesta import recibir_lote
+from ingesta import recibir_lote, reencolar_pendientes
 
 BACKEND = Path(__file__).resolve().parents[1]
 HOJAS = 8
@@ -208,3 +208,33 @@ def test_matar_el_worker_a_mitad_del_lote_no_pierde_ni_duplica_ninguna_hoja(ento
     assert entorno.cliente.llen(clave_en_curso(entorno.cola)) == 0
     assert entorno.cliente.zcard(clave_reintentos(entorno.cola)) == 0
     assert entorno.cliente.llen(clave_fallidos(entorno.cola)) == 0
+
+
+def test_lo_que_entro_con_la_cola_caida_se_califica_cuando_la_cola_vuelve(entorno):
+    """La cola está caída mientras se sube el lote: las hojas se confirman pendientes (ADR-0006).
+    Antes de ADR-0032 nadie las volvía a publicar y no se calificaban nunca; ahora la pasada de
+    reencolado de la API las publica con su mismo trabajo, y el worker las califica."""
+    caida = redis.Redis.from_url("redis://127.0.0.1:1/0", socket_connect_timeout=0.2)
+    resultado = recibir_lote(
+        entorno.examen_id,
+        entorno.hojas(4),
+        entorno.almacen,
+        caida,
+        entorno.cola,
+        entorno.bitacora,
+    )
+    entorno.trabajos = [hoja.trabajo_id for hoja in resultado.aceptadas]
+    assert {hoja.estado for hoja in resultado.aceptadas} == {"pendiente_de_encolar"}
+
+    entorno.arrancar_worker()
+    hecho = reencolar_pendientes(entorno.bitacora, entorno.almacen, entorno.cliente, entorno.cola)
+    assert hecho.reencoladas == 4 and not hecho.cola_no_disponible
+
+    hechos = entorno.esperar_hojas(4)
+    assert set(hechos) == {hoja.hoja_id for hoja in resultado.aceptadas}
+    assert all(cuantos == 1 for cuantos in hechos.values())
+    assert entorno.bitacora.pendientes() == []
+    # Una segunda pasada no vuelve a publicar nada.
+    assert reencolar_pendientes(
+        entorno.bitacora, entorno.almacen, entorno.cliente, entorno.cola
+    ).reencoladas == 0

@@ -8,6 +8,7 @@ import logging
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated
@@ -79,6 +80,7 @@ from api.settings import (
     RUTA_EXAMENES,
     RUTA_RESULTADOS,
     RUTA_REVISIONES,
+    REENCOLAR_PENDIENTES_CADA_SEGUNDOS,
     SESION_HORAS,
     SESION_SECRETO,
 )
@@ -159,13 +161,38 @@ from ingesta import (
     LoteDemasiadoGrande,
     PresupuestoDeCarga,
     recibir_lote,
+    reencolar_pendientes,
 )
 
 configurar_registro()
 logger = logging.getLogger("api")
 
+@asynccontextmanager
+async def _ciclo_de_vida(_app: FastAPI):
+    """Lo que corre mientras la API está arriba: el reencolado de lo pendiente (ADR-0032), si
+    `REENCOLAR_PENDIENTES_CADA_SEGUNDOS` es mayor que cero. Corre en un hilo aparte para no frenar
+    las peticiones, y se detiene al apagar la API."""
+    parar = threading.Event()
+    hilo = None
+    if REENCOLAR_PENDIENTES_CADA_SEGUNDOS > 0:
+        hilo = threading.Thread(
+            target=_reencolar_en_segundo_plano,
+            args=(REENCOLAR_PENDIENTES_CADA_SEGUNDOS, parar),
+            name="reencolado-de-pendientes",
+            daemon=True,
+        )
+        hilo.start()
+    try:
+        yield
+    finally:
+        parar.set()
+        if hilo is not None:
+            hilo.join(timeout=5)
+
+
 app = FastAPI(
     title="QuantIA",
+    lifespan=_ciclo_de_vida,
     # Sin `version`, FastAPI publica «0.1.0» por omisión y el documento no dice nada: un
     # consumidor no puede distinguir un contrato estable de uno recién generado. El número lo
     # fija `api/esquemas.py`, junto a los esquemas que versiona.
@@ -362,6 +389,87 @@ def obtener_cliente_cola():
     cliente de redis-py es seguro entre hilos, que es como lo usan los lotes desde que se
     confirman fuera del event loop. Crearlo no toca la red: conecta con el primer comando."""
     return _cliente_cola_para(REDIS_URL)
+
+
+# El reencolado de lo pendiente en la bitácora (ADR-0032). Corre en la API porque la bitácora tiene
+# un solo escritor, este proceso (ADR-0027). Mientras se recibe un lote, sus hojas pasan un momento
+# por «anotada y todavía sin publicar», y una pasada que las viera en ese momento las publicaría a
+# la vez que el lote: el worker procesaría una sola vez (mismo `trabajo_id`), pero sobra. Por eso la
+# pasada espera a que no haya ningún lote en curso. Contar lotes, y no cerrar con un candado, deja
+# que dos docentes sigan subiendo a la vez como antes.
+_lotes_en_curso = 0
+_cerrojo_de_lotes = threading.Lock()
+
+
+@contextmanager
+def _lote_en_curso() -> Iterator[None]:
+    global _lotes_en_curso
+    with _cerrojo_de_lotes:
+        _lotes_en_curso += 1
+    try:
+        yield
+    finally:
+        with _cerrojo_de_lotes:
+            _lotes_en_curso -= 1
+
+
+def _hay_lotes_en_curso() -> bool:
+    with _cerrojo_de_lotes:
+        return _lotes_en_curso > 0
+
+
+def _recibir_lote_contado(**argumentos):
+    """`recibir_lote`, contado como lote en curso mientras dura."""
+    with _lote_en_curso():
+        return recibir_lote(**argumentos)
+
+
+def una_pasada_de_reencolado(avisadas: set[str]) -> None:
+    """Reencola lo pendiente una vez, si no hay un lote en curso, y deja constancia en el
+    registro. `avisadas` guarda las hojas sin imagen ya reportadas, para no repetir el aviso en
+    cada pasada."""
+    if _hay_lotes_en_curso():
+        return
+    hecho = reencolar_pendientes(
+        obtener_bitacora(), obtener_almacen(), obtener_cliente_cola(), NOMBRE_COLA
+    )
+    if hecho.reencoladas:
+        logger.warning(
+            "Hojas pendientes de encolar, reencoladas",
+            extra={
+                "evento": "pendientes_reencoladas",
+                "cola": NOMBRE_COLA,
+                "cantidad": hecho.reencoladas,
+                "quedan": hecho.pendientes - hecho.reencoladas,
+            },
+        )
+    if hecho.cola_no_disponible:
+        logger.warning(
+            "La cola sigue sin responder: lo pendiente espera a la pasada siguiente",
+            extra={"evento": "reencolado_sin_cola", "pendientes": hecho.pendientes},
+        )
+    nuevas = set(hecho.sin_imagen) - avisadas
+    if nuevas:
+        logger.error(
+            "Hojas pendientes cuya imagen no está en el almacén: no se reencolan",
+            extra={"evento": "pendientes_sin_imagen", "cantidad": len(nuevas)},
+        )
+        avisadas |= nuevas
+
+
+def _reencolar_en_segundo_plano(cada_segundos: float, parar: threading.Event) -> None:
+    """Una pasada al arrancar, para lo que dejó una caída, y otra cada `cada_segundos`."""
+    avisadas: set[str] = set()
+    while not parar.is_set():
+        try:
+            una_pasada_de_reencolado(avisadas)
+        except Exception as error:  # noqa: BLE001 — el hilo no puede morir por una pasada fallida
+            # Una base o un disco que no responde corta esta pasada, no las siguientes.
+            logger.warning(
+                "Una pasada de reencolado falló",
+                extra={"evento": "reencolado_fallido", "error": str(error)},
+            )
+        parar.wait(cada_segundos)
 
 
 # El presupuesto del proveedor de LLM (ADR-0015). A diferencia del almacén y la cola, se crea una
@@ -685,7 +793,7 @@ async def cargar_hojas(
     # comentario y no en el docstring porque el docstring se publica en el contrato, y esto no
     # cambia nada de lo que ve quien llama a la ruta.)
     resultado = await run_in_threadpool(
-        recibir_lote,
+        _recibir_lote_contado,
         examen_id=examen_id,
         archivos=leer_de_a_una(),
         almacen=almacen,

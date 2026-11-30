@@ -1,0 +1,75 @@
+{
+  "herramienta": "herramientas/probar_interrupcion.py",
+  "revision": "b8325b9f2f92e586c8615612caab406b297b51f3",
+  "inicio": "2026-11-30T01:17:10.419382+00:00",
+  "entorno": "local: redis-server, uvicorn y worker como procesos, sin topes de CPU",
+  "escenarios": {
+    "worker_muere_a_mitad_del_lote": {
+      "hojas_subidas": 24,
+      "confirmacion_del_lote_s": 0.12,
+      "hojas_con_resultado_al_matar": 3,
+      "cola_al_matar": {
+        "por_tomar": 20,
+        "en_curso": 1,
+        "reintentos": 0,
+        "fallidos": 0
+      },
+      "hojas_con_resultado_al_final": 24,
+      "tiempo_hasta_completar_tras_reiniciar_s": 5.2,
+      "trabajos_recuperados_al_arrancar": 1,
+      "cola_al_final": {
+        "por_tomar": 0,
+        "en_curso": 0,
+        "reintentos": 0,
+        "fallidos": 0
+      },
+      "cumple": true
+    },
+    "cola_caida_durante_la_carga": {
+      "hojas_subidas": 12,
+      "confirmacion_del_lote_s": 0.06,
+      "estados_al_confirmar": {
+        "pendiente_de_encolar": 12
+      },
+      "redis_caido_s": 3.0,
+      "hojas_con_resultado_al_final": 12,
+      "espera_tras_volver_redis_s": 7.8,
+      "espera_maxima_s": 60.0,
+      "reencoladas_por_la_api": 12,
+      "segundos_desde_que_volvio_redis": 7.8,
+      "cola_al_final": {
+        "por_tomar": 0,
+        "en_curso": 0,
+        "reintentos": 0,
+        "fallidos": 0
+      },
+      "cumple": true
+    },
+    "redis_muere_con_trabajos_en_la_cola": {
+      "hojas_subidas": 12,
+      "confirmacion_del_lote_s": 0.07,
+      "cola_antes_de_matar_redis": {
+        "por_tomar": 11,
+        "en_curso": 1,
+        "reintentos": 0,
+        "fallidos": 0
+      },
+      "cola_al_volver_redis": {
+        "por_tomar": 11,
+        "en_curso": 1,
+        "reintentos": 0,
+        "fallidos": 0
+      },
+      "hojas_con_resultado_al_final": 12,
+      "tiempo_hasta_completar_s": 3.0,
+      "cola_al_final": {
+        "por_tomar": 0,
+        "en_curso": 0,
+        "reintentos": 0,
+        "fallidos": 0
+      },
+      "cumple": true
+    }
+  },
+  "cumple_todos": true
+}

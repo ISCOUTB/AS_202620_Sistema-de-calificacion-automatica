@@ -6,7 +6,9 @@ Este documento registra el uso de herramientas de IA durante el desarrollo del p
 
 Este registro documenta IA como herramienta de construcción (apoyo para redactar, diseñar y documentar). El modelo de lenguaje que el sistema usa para proponer distractores diagnósticos (RF-11, función opcional que no interviene en la calificación) es IA como componente del sistema: se documenta en el aspecto A-06 y en su evaluación (`docs/evidencia/evaluacion-distractores.md`), no aquí.
 
-**La entrada más reciente es la [28](#entrada-28), la lista de Pauta con las preguntas del docente** (2026-11-23): al probar en local lo de la entrada 27, Sebastián pidió «+» para agregar preguntas y ver al final de la lista las que tienen distractores guardados ([ADR-0030](adr/0030-empezar-el-banco-con-las-preguntas-que-agrega-el-docente.md)), construido con Claude. **Lo rechazado, con su motivo técnico:** que la agregada viva solo en la pantalla, que se pierde al recargar; y que «+» vacíe el formulario, que no deja cargar varias. **Lo aceptado:** ADR-0030, la tabla `preguntas_del_docente`, y en ADR-0029 listar y quitar lo guardado en vez de buscarlo pregunta por pregunta.
+**La entrada más reciente es la [29](#entrada-29), la entrega final** (2026-11-29): aplicar la evaluación técnica del corte final (recuperación ante una interrupción, huella web y API, inventario de hallazgos, SHA servido y ejecución de punta a punta), con ADR-0031 a ADR-0034, preparada con Claude. **Lo rechazado, con su motivo técnico:** que el worker drene la bitácora, porque la bitácora tiene un solo escritor (ADR-0027); deduplicar las hojas por el hash del archivo en esta entrega (R-24, aplazado); escanear en el CI una imagen que no es la que construye Dokploy (R-34, aplazado); y bajar la complejidad de las herramientas que produjeron cifras publicadas (ADR-0031). **Lo aceptado:** el reencolado de lo pendiente en la API, `/health` con el commit, la compresión del sitio y de la API, la prueba de humo en cada push y la refactorización de las cuatro funciones de producción por encima del umbral.
+
+La entrada anterior, la [28](#entrada-28), es la lista de Pauta con las preguntas del docente (2026-11-23).
 
 **La entrada [21](#entrada-21) es la de la lectura de las hojas y su calificación** (2026-11-02 a 2026-11-06): A-02 y A-03 con la revisión manual de las preguntas dudosas (RF-08), el prototipo de R-05, las mediciones de EC-01 a EC-04 y ADR-0023, construidos con Claude. **Lo rechazado, con su motivo técnico:** detectar los círculos y ordenarlos, como traía el prompt de partida, porque uno que no se detecta corre a todos los siguientes sin aviso; un umbral para toda la hoja, porque con la sombra de una foto las burbujas vacías salían llenas; la burbuja más llena como respuesta, porque elige entre candidatas (RF-03); la hoja A4, porque impresa en carta pierde las marcas de abajo; el resultado en la bitácora, porque tendría dos escritores; y mostrar la respuesta correcta en la revisión, porque las rutas son públicas. **Lo corregido al ejecutar:** el brillo del grafito se detectaba contando puntos claros, que se perdían con un poco de desenfoque; la resolución mínima subió de 3,5 a 7,5 px/mm; y al documentar, un PNG de 120 KB mataba al worker por memoria en cada reinicio (AM-16), y se cerró con un tope por encabezado y con que la muerte del worker cuente como un intento. **Lo aceptado:** ADR-0023, aceptado por el equipo el 6-nov, las fotos preparadas en el navegador, las notas sin el código del estudiante y RF-08 antes de A-05, solo con hojas sintéticas (AM-02).
 
@@ -764,3 +766,28 @@ Fecha, actividad realizada, herramienta utilizada, respuesta obtenida (resumen),
   - **Que «+» vacíe el formulario del generador:** no deja cargar varias preguntas antes de generar.
   - **Buscar lo guardado pregunta por pregunta** (la ruta de la entrada 27): con la lista ya no hace falta, y obligaba a consultar al modelo para verlo.
 - **Justificación:** probar en local antes de subir mostró lo que las pruebas no: que al guardar no se veía dónde quedaba.
+
+### Entrada 29
+
+- **Fecha:** 2026-11-29
+- **Actividad realizada:** la entrega final: aplicar la evaluación técnica del corte final (25-nov) y documentar los ocho elementos que pide la ficha (matriz, clasificación, justificaciones, commits, ADR, diagramas y arc42, ausencia de regresiones y retrospectiva). No hubo revisión entre pares por escrito; la retroalimentación es la del profesor y la que el equipo sacó de sus propios riesgos abiertos.
+- **Herramienta utilizada:** Claude (Anthropic) en una sesión de claude.ai con un entorno de trabajo en la nube, sobre una copia local del repositorio en `e8de66a`. La sesión no hizo push: entregó los commits en un paquete para que el equipo los revise y los suba.
+- **Prompt utilizado (resumen):** aplicar la retroalimentación del corte final con los ocho elementos de la ficha, evaluar con criterio propio donde no hubiera retroalimentación, y repartir los commits por igual entre los cuatro integrantes.
+- **Respuesta obtenida (resumen):**
+  - Una prueba con procesos de verdad (Redis, la API y el worker; `SIGKILL` al worker, Redis caído durante la carga y Redis muerto con trabajos) que encontró que las hojas `pendiente_de_encolar` no se calificaban nunca: 0 de 12 a los 60 s. ADR-0032 las reencola desde la API; después, 12 de 12 en 7,8 s.
+  - La huella del sitio y de la API medida con los mismos números: ninguno de los dos comprimía; ADR-0034 lo corrige (la primera carga baja de 3,82 a 1,26 MB y la consulta que repite la pantalla de carga, de 49 a 7,7 KB).
+  - El inventario de hallazgos de severidad alta en local, con la regla de complejidad cognitiva de SonarQube y bandit, porque el tablero de SonarCloud no se pudo leer desde la sesión; ADR-0031 registra los cinco que se rechazan.
+  - `/health` con el commit servido (ADR-0033) y una prueba de humo que el CI corre en cada push y que se corre a mano contra el servidor.
+  - Los documentos: la matriz, la retrospectiva, C4, arc42 y esta entrada.
+- **Quién hizo qué con lo generado:** los commits llevan como autor al integrante dueño de cada parte, por pedido del equipo: cinco cada uno, seguidos (Sebastián, Josué, María y Susana). Antes de subirlos, cada uno revisa los suyos.
+- **Qué se aceptó:**
+  - **Reencolar en la API y no en el worker,** contando los lotes en curso en vez de cerrar con un candado, para que dos docentes sigan subiendo a la vez.
+  - **Separar la memoria anónima de la de archivos** al medir el worker: el RSS de 113 MiB parecía pasar el límite de 96, y la anónima, la que cuenta, es de 69,8.
+  - **Comprimir en el CI y servir el `.gz`,** para no gastar el cuarto de CPU de nginx.
+- **Qué se rechazó:**
+  - **Que el worker drene la bitácora:** serían dos procesos escribiendo un registro de un solo escritor (ADR-0027).
+  - **Una ruta `/version`:** una ruta abierta más para un dato que cabe en `/health`.
+  - **Reemplazar la configuración principal de nginx (`worker_processes 1`)** sin poder probarla en el servidor: queda como R-41.
+  - **Agregar al CI un escaneo de imágenes** que no escanea la imagen que corre: R-34, aplazado.
+- **Justificación:** la evaluación pedía evidencia con el SHA, no diagramas; la única forma de darla era correr el sistema e interrumpirlo, y eso fue lo que encontró el defecto. Lo que no se pudo hacer desde la sesión (leer SonarCloud, correr la prueba de humo contra el servidor, ver el run del CI) queda dicho en la evidencia y en la matriz como pendiente del equipo, no como hecho.
+

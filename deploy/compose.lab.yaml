@@ -58,6 +58,10 @@ services:
       # del contenedor y se perderían en el siguiente despliegue sin que nada fallara.
       REDIS_URL: redis://redis:6379/0
       RUTA_ALMACEN: /app/almacen_imagenes
+      # Cada minuto la API vuelve a publicar las hojas que quedaron `pendiente_de_encolar` en la
+      # bitácora, con la cola caída o con el plazo del lote vencido (ADR-0032). Sin esta línea
+      # nadie las publica y no se califican.
+      REENCOLAR_PENDIENTES_CADA_SEGUNDOS: "60"
       # Bitácora de recepción (ADR-0006): en el mismo volumen que las hojas, porque relaciona el
       # archivo guardado con el trabajo encolado y no debe sobrevivir uno sin el otro.
       RUTA_BITACORA: /app/almacen_imagenes/bitacora-de-recepcion.jsonl

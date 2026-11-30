@@ -96,3 +96,9 @@ SESION_SECRETO = os.environ.get("SESION_SECRETO", "")
 DOCENTES = os.environ.get("DOCENTES", "")
 # Cuánto vale un token. Corto a propósito: no se puede revocar antes de vencer (ADR-0025).
 SESION_HORAS = int(os.environ.get("SESION_HORAS", "12"))
+
+# Cada cuántos segundos la API reencola lo que quedó pendiente en la bitácora (ADR-0032): las hojas
+# confirmadas como `pendiente_de_encolar` porque la cola estaba caída o venció el plazo del lote.
+# 0 lo apaga, que es lo que conviene en las pruebas y en un proceso que solo atiende peticiones de
+# lectura. En el servidor lo fija `deploy/compose.lab.yaml`.
+REENCOLAR_PENDIENTES_CADA_SEGUNDOS = float(os.environ.get("REENCOLAR_PENDIENTES_CADA_SEGUNDOS", "0"))

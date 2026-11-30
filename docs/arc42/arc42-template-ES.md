@@ -64,6 +64,7 @@ su frontera.
   - [6.10 Entrar y usar una ruta protegida (RF-09 · A-05)](#610-entrar-y-usar-una-ruta-protegida-rf-09--a-05)
   - [6.11 Registrar y habilitar la clave de un examen (RF-07 · A-04)](#611-registrar-y-habilitar-la-clave-de-un-examen-rf-07--a-04)
   - [6.12 Crear un examen y ver su panel (RF-05 · A-03 y A-05)](#612-crear-un-examen-y-ver-su-panel-rf-05--a-03-y-a-05)
+  - [6.13 Recuperación ante una interrupción (corte final · ADR-0032)](#613-recuperación-ante-una-interrupción-corte-final--adr-0032)
 - [7. Deployment View](#7-deployment-view)
   - [7.1 Las seis piezas del despliegue](#71-las-seis-piezas-del-despliegue)
   - [7.2 Entorno local](#72-entorno-local)
@@ -89,6 +90,7 @@ su frontera.
   - [11.1 Amenazas aceptadas (S13)](#111-amenazas-aceptadas-s13)
   - [11.2 Revisión entre pares (S14)](#112-revisión-entre-pares-s14)
   - [11.3 Lo que dejó la medición de la S14](#113-lo-que-dejó-la-medición-de-la-s14)
+  - [11.4 Lo que dejó la retroalimentación del corte final](#114-lo-que-dejó-la-retroalimentación-del-corte-final)
 - [12. Glossary](#12-glossary)
 
 ---
@@ -457,15 +459,21 @@ existe de A-05 está en el Nivel 3 del C4, como el componente `identidad` de la 
 
 ## 6.1 Arranque y verificación de salud
 
-Verifica RNF-07. Sin cambios respecto al esqueleto original.
+Verifica RNF-07. Cambió en la entrega final: `/health` dice qué commit sirve y la API arranca el reencolado.
 
 1. `docker compose up` levanta `redis`, `postgres`, `api`, `worker` y `frontend`.
 2. `api` instancia la aplicación FastAPI (`backend/api/main.py`), configurando CORS con el
    origen leído de `ALLOWED_ORIGIN`.
-3. Un cliente hace `GET /health` y recibe `200 {"status": "ok"}` sin tocar Redis, Postgres ni
-   ningún módulo de dominio.
+3. Un cliente hace `GET /health` y recibe `200 {"status": "ok", "revision": "<sha>"}` sin tocar
+   Redis, Postgres ni ningún módulo de dominio. Desde
+   [ADR-0033](../adr/0033-publicar-en-health-el-commit-que-sirve-la-api.md), `revision` es el
+   commit de `master` que sirve la API (el CI lo escribe en la rama `despliegue`), o
+   `desconocida` en local.
+4. Si `REENCOLAR_PENDIENTES_CADA_SEGUNDOS` es mayor que cero (60 en el servidor), `api` arranca un
+   hilo que reencola lo pendiente en la bitácora (ver 6.13).
 
-**Prueba que lo verifica:** `backend/tests/test_arranque.py`.
+**Prueba que lo verifica:** `backend/tests/test_arranque.py`; de punta a punta, la prueba de humo
+(`herramientas/prueba_de_humo.py`), que el CI corre en cada push.
 
 ## 6.2 Carga de una hoja escaneada (RF-01 · aspecto A-01 · EC-07)
 
@@ -1016,6 +1024,47 @@ y `test_panel.py`; en el sitio, `clave_por_nombre_test.dart`, `servicio_panel_te
 
 ---
 
+## 6.13 Recuperación ante una interrupción (corte final · ADR-0032)
+
+La evaluación del corte final pidió probar la recuperación con procesos de verdad. Hay tres
+interrupciones medidas ([evidencia](../evidencia/recuperacion-ante-interrupcion.md)), y la segunda
+no se recuperaba hasta [ADR-0032](../adr/0032-reencolar-desde-la-api-lo-que-quedo-pendiente-en-la-bitacora.md):
+
+| Interrupción | Qué la recupera | Medido |
+|---|---|---|
+| El worker muere a mitad del lote | Al volver, `recuperar_en_curso` devuelve a la cola lo que tenía en la mano (ADR-0020) | 24 de 24 hojas, 5,2 s después de reiniciarlo |
+| La cola está caída mientras se sube un lote | El lote se confirma con las hojas `pendiente_de_encolar` (ADR-0006); la API las reencola en la pasada siguiente (ADR-0032) | Antes, 0 de 12 a los 60 s; después, 12 de 12 en 7,8 s (pasada cada 5 s) |
+| Redis muere de golpe con trabajos | El AOF (`appendfsync everysec`) devuelve la cola al arrancar; el worker recupera lo que tenía en curso | 12 de 12 hojas, 3,0 s |
+
+```mermaid
+sequenceDiagram
+    participant S as Sitio
+    participant API as api (hilo de reencolado)
+    participant B as Bitácora
+    participant R as Redis
+    participant W as worker
+    S->>API: POST /examenes/{id}/hojas (Redis caído)
+    API->>B: registrar(entrada) por hoja
+    API--xR: publicar: ColaNoDisponible
+    API-->>S: 200, hojas pendiente_de_encolar
+    Note over R: Redis vuelve
+    loop cada REENCOLAR_PENDIENTES_CADA_SEGUNDOS, si no hay un lote en curso
+        API->>B: pendientes()
+        API->>R: RPUSH trabajo con el mismo trabajo_id
+        API->>B: confirmar_encolada(trabajo_id)
+    end
+    R->>W: BLMOVE a en-curso
+    W->>W: leer_y_calificar
+    W->>R: marcar_procesado y LREM (acuse)
+```
+
+**Lo que no se recupera:** un trabajo que la bitácora ya da por encolado y que se pierde dentro de
+Redis en el último segundo antes del AOF (R-28, R-42).
+
+**Pruebas que lo verifican:** `tests/test_recuperacion_ante_interrupcion.py` (Redis real y el
+worker como proceso; paso propio en el pipeline), `tests/test_reencolado.py` y
+`herramientas/probar_interrupcion.py`.
+
 # 7. Deployment View
 
 La «Guía de despliegue y costos» del curso pide una caja por cada una de sus seis piezas: el
@@ -1029,12 +1078,12 @@ el anterior, en Render, está resumido en 7.5.
 
 | # | Pieza (guía) | Dónde se ejecuta | ADR |
 |---|---|---|---|
-| 1 | El sitio | Contenedor `web`: nginx sin privilegios sirve el Flutter web que compiló el CI, en https://calificacion.iscoutb.dev | [ADR-0021](../adr/0021-desplegar-en-el-servidor-del-laboratorio-con-el-sitio-compilado-en-el-ci.md) |
-| 2 | La API | Contenedor `api`, con `backend/Dockerfile`, en https://api-calificacion.iscoutb.dev | ADR-0021 |
+| 1 | El sitio | Contenedor `web`: nginx sin privilegios sirve el Flutter web que compiló el CI, en https://calificacion.iscoutb.dev. Desde ADR-0034, con su `default.conf`, que manda los `.gz` que deja el CI a quien acepta gzip | [ADR-0021](../adr/0021-desplegar-en-el-servidor-del-laboratorio-con-el-sitio-compilado-en-el-ci.md), [ADR-0034](../adr/0034-comprimir-lo-que-mandan-el-sitio-y-la-api.md) |
+| 2 | La API | Contenedor `api`, con `backend/Dockerfile`, en https://api-calificacion.iscoutb.dev. Desde la entrega final, `GET /health` dice qué commit sirve (ADR-0033) y la API reencola lo pendiente cada 60 s (`REENCOLAR_PENDIENTES_CADA_SEGUNDOS`, ADR-0032) | ADR-0021, [ADR-0032](../adr/0032-reencolar-desde-la-api-lo-que-quedo-pendiente-en-la-bitacora.md), [ADR-0033](../adr/0033-publicar-en-health-el-commit-que-sirve-la-api.md) |
 | 3 | La base de datos | Contenedor `db`, Postgres 16, desde ADR-0027: la bitácora, los resultados y las revisiones, con `DATABASE_URL`; datos en el volumen `datos_db` | [ADR-0027](../adr/0027-guardar-los-registros-en-postgres-detras-de-los-mismos-puertos.md) |
 | 4 | Los ficheros | Volumen con nombre `almacen_imagenes`, montado en `api` y en `worker`; sobrevive a los despliegues. Guarda las hojas, la bitácora y, desde A-02 y A-03, las claves, el registro de resultados, el de revisiones y los recortes | ADR-0021 y [ADR-0023](../adr/0023-leer-las-hojas-en-posiciones-fijas-y-mandar-a-revision-lo-que-no-se-ve-bien.md) |
 | 5 | Trabajos y consumidores de cola | Contenedor `worker`, con la misma imagen que la API, y contenedor `redis`, con AOF en el volumen `datos_cola` | ADR-0021 y [ADR-0020](../adr/0020-entregar-los-trabajos-al-menos-una-vez-con-reintentos-y-lista-de-fallidos.md) |
-| 6 | El pipeline | GitHub Actions (`.github/workflows/ci.yml`): las pruebas y, si pasan, el job `publicar-despliegue`, que publica la rama `despliegue`; el panel lee esa rama y despliega solo | ADR-0021 |
+| 6 | El pipeline | GitHub Actions (`.github/workflows/ci.yml`): las pruebas (con pasos propios para la recuperación ante una interrupción y la prueba de humo de punta a punta, desde la entrega final) y, si pasan, el job `publicar-despliegue`, que publica la rama `despliegue` con el sitio compilado, sus `.gz` y el commit de la API en `backend/api/revision.txt`; el panel lee esa rama y despliega solo. `.github/workflows/humo.yml` corre a mano la prueba de humo contra el servidor | ADR-0021, ADR-0033, ADR-0034 |
 
 ```mermaid
 flowchart TB
@@ -1871,7 +1920,8 @@ caso en la [tabla de modos de fallo](../evidencia/modos-de-fallo.md):
 |---|---|
 | **Toda llamada fuera del proceso tiene una espera explícita**, elegida para el escenario que la mide, no el valor por omisión de la biblioteca | Cola: 2 s al publicar y conectar, 10 s al consumir (ADR-0016). Proveedor de LLM: 20 s (ADR-0013). Sitio: 5 s para `/health` y 25 s para los distractores; la carga, sin espera en el navegador y con su motivo |
 | **Ningún reintento a ciegas.** El reintento es un estado visible: la hoja pendiente en la bitácora, el `Retry-After` del 429, el aviso que le dice al docente qué pudo haber entrado | `Retry(NoBackoff(), 0)` en el cliente de Redis; el adaptador del proveedor no reintenta; el presupuesto responde 429 con `Retry-After` (ADR-0015) |
-| **El consumidor es idempotente por identificador**, no por contenido | El worker, con `SET trabajo-visto:<id> NX EX` (ADR-0016). Previsto para la carga, con la huella del archivo (R-24) |
+| **El consumidor es idempotente por identificador**, no por contenido | El worker, con `SET trabajo-visto:<id> NX EX` (ADR-0016). Es lo que deja reencolar sin miedo: lo que la API vuelve a publicar desde la bitácora lleva el mismo `trabajo_id` (ADR-0032). Para la carga, con la huella del archivo, sigue aplazado (R-24) |
+| **Lo pendiente no espera a una persona** | La API reencola cada minuto lo que la bitácora tiene sin encolar ([ADR-0032](../adr/0032-reencolar-desde-la-api-lo-que-quedo-pendiente-en-la-bitacora.md)); antes, «el reintento sigue siendo manual» (ADR-0006) |
 | **Degradar con motivo, nunca con 500.** Cada falla se traduce a un estado que el dominio entiende | `pendiente_de_encolar`, 503 con motivo, 429 con `Retry-After` |
 | **Al menos una vez, con acuse, y lo que no se puede procesar queda a la vista** | El worker toma con `BLMOVE` y confirma al terminar; reintenta con espera creciente (5, 10 y 20 s) y manda a la lista de fallidos lo que no se arregla insistiendo ([ADR-0020](../adr/0020-entregar-los-trabajos-al-menos-una-vez-con-reintentos-y-lista-de-fallidos.md)). Una hoja que no se puede leer no se reintenta: queda `ILEGIBLE` con su motivo, porque leer otra vez la misma imagen da lo mismo ([ADR-0023](../adr/0023-leer-las-hojas-en-posiciones-fijas-y-mandar-a-revision-lo-que-no-se-ve-bien.md)). Y la muerte del worker cuenta como un intento: lo que vuelve de la lista en curso vuelve con uno más, y después de cuatro va a fallidos (ADR-0023, punto 11; R-36 cerrado) |
 | **Cada mitigación tiene una prueba que falla sin ella** | `test_modos_de_fallo.py`, `test_durabilidad_recepcion.py`, `test_proveedor_llm.py` y `test_ruta_distractores.py`, en el paso «Modos de fallo de las integraciones (S11)» del pipeline |
@@ -2021,7 +2071,7 @@ constancia en el commit y en esta sección ([0014](../adr/0014-dejar-constancia-
 | [0003](../adr/0003-usar-fastapi-y-flutter.md) | Usar FastAPI en el backend y Flutter en el frontend | **aceptado** | 2026-08-23 | [EC-01](#ec-01), [EC-05](#ec-05) |
 | [0004](../adr/0004-quitar-validacion-simbolica-obligatoria-de-la-clave.md) | Quitar la validación simbólica obligatoria de la clave de respuestas | **aceptado** | 2026-08-24 | [EC-05](#ec-05) |
 | [0005](../adr/0005-acotar-el-llm-a-la-generacion-de-distractores-diagnosticos.md) | Acotar el LLM a la generación de distractores diagnósticos | **aceptado** | 2026-08-29 | [EC-05](#ec-05) |
-| [0006](../adr/0006-registrar-la-recepcion-en-una-bitacora-antes-de-encolar.md) | Registrar la recepción en una bitácora antes de encolar | **aceptado** | 2026-09-06 | [EC-07](#ec-07) |
+| [0006](../adr/0006-registrar-la-recepcion-en-una-bitacora-antes-de-encolar.md) | Registrar la recepción en una bitácora antes de encolar | **aceptado**; su consecuencia «el reintento sigue siendo manual», reemplazada por 0032 | 2026-09-06 | [EC-07](#ec-07) |
 | [0007](../adr/0007-declarar-los-contextos-delimitados-y-la-regla-de-dueno-unico.md) | Declarar los contextos delimitados y la regla de dueño único de los datos | **aceptado** | 2026-09-13 | ninguno declarado |
 | [0008](../adr/0008-renombrar-el-sistema-a-quantia.md) | Renombrar el sistema a QuantIA | **aceptado** | 2026-09-22 | ninguno declarado |
 | [0009](../adr/0009-desplegar-la-api-en-el-servicio-web-gratuito-de-render-y-mantenerla-despierta.md) | Desplegar la API en el servicio web gratuito de Render y mantenerla despierta | reemplazado por 0021 | 2026-09-27 | [EC-07](#ec-07) |
@@ -2046,6 +2096,22 @@ constancia en el commit y en esta sección ([0014](../adr/0014-dejar-constancia-
 | [0028](../adr/0028-dar-a-cada-examen-un-dueno-y-un-identificador-distinto-de-su-nombre.md) | Dar a cada examen un dueño y un identificador distinto de su nombre | **aceptado** | 2026-11-23 | [EC-06](#ec-06) |
 | [0029](../adr/0029-guardar-los-distractores-que-el-docente-aprueba.md) | Guardar los distractores que el docente aprueba | **aceptado** | 2026-11-23 | [EC-08](#ec-08) |
 | [0030](../adr/0030-empezar-el-banco-con-las-preguntas-que-agrega-el-docente.md) | Empezar el banco con las preguntas que agrega el docente | **aceptado** | 2026-11-23 | [EC-05](#ec-05) |
+| [0031](../adr/0031-dejar-la-complejidad-de-las-herramientas-y-de-las-pruebas-fuera-del-umbral.md) | Dejar la complejidad de las herramientas y de las pruebas fuera del umbral | **aceptado** | 2026-11-29 | ninguno declarado (calidad del código, corte final) |
+| [0032](../adr/0032-reencolar-desde-la-api-lo-que-quedo-pendiente-en-la-bitacora.md) | Reencolar desde la API lo que quedó pendiente en la bitácora | **aceptado**; reemplaza la consecuencia «el reintento sigue siendo manual» de 0006 | 2026-11-29 | [EC-07](#ec-07), [EC-02](#ec-02) |
+| [0033](../adr/0033-publicar-en-health-el-commit-que-sirve-la-api.md) | Publicar en `/health` el commit que sirve la API | **aceptado** | 2026-11-29 | ninguno declarado (evidencia del despliegue, corte final) |
+| [0034](../adr/0034-comprimir-lo-que-mandan-el-sitio-y-la-api.md) | Comprimir lo que mandan el sitio y la API | **aceptado** | 2026-11-29 | ninguno declarado (huella, corte final) |
+
+**Por qué 0032 reemplaza una consecuencia de 0006 y no a 0006.** La decisión de 0006, anotar la
+hoja en la bitácora antes de encolarla, sigue entera: es la que hace posible reencolar sin pedirle
+el archivo al docente. Lo que 0032 reemplaza es una consecuencia que 0006 dejó escrita como
+pendiente, «el reintento sigue siendo manual», y que la prueba de interrupción del corte final
+midió (0 de 12 hojas calificadas con la cola caída durante la carga). Por eso 0006 sigue
+**aceptado**, con la consecuencia tachada y un enlace a 0032.
+
+**Por qué 0031 es un ADR y no una nota en la evidencia.** Rechaza cinco hallazgos de severidad alta
+del análisis estático. Si el motivo quedara solo en un documento de evidencia, el próximo que vea
+el tablero de SonarCloud no sabría que se decidió dejarlos; con un ADR, el rechazo queda con su
+contexto, sus alternativas y lo que lo revertiría, como cualquier otra decisión.
 
 **Por qué 0002 reemplaza a 0001.** La revisión de coherencia previa al corte 1 encontró que
 EC-03 y EC-04 no se pueden cumplir a la vez con procesamiento síncrono(200 hojas × 5 s son
@@ -2544,7 +2610,7 @@ mida.
 | **R-21** | **Cerrado con los arreglos del 19-oct:** mientras se confirmaba un lote, el proceso de la API no atendía otras peticiones, porque `cargar_hojas` es `async def` y `recibir_lote` escribe con `fsync` y espera a Redis de forma bloqueante. Al corregirlo se vio, además, que el lote se leía entero a memoria antes de procesarlo. Ahora `recibir_lote` corre en un hilo aparte con `run_in_threadpool` y lee las hojas de a una. | Cerrado | No aplica. | [`api/main.py`](../../backend/api/main.py) (`cargar_hojas`) y `test_el_lote_se_confirma_fuera_del_event_loop` en [`test_carga_hojas.py`](../../backend/tests/test_carga_hojas.py), que falla si la llamada vuelve al bucle de eventos. |
 | **R-22** | **La cola no tiene acuse de recibo** (modo de fallo MF-06 de la [tabla de la S11](../evidencia/modos-de-fallo.md)). Si el worker muere después del `BLPOP` y antes de terminar, el trabajo sale de la lista y no vuelve. La hoja sigue en el almacén y en la bitácora, pero marcada como encolada, así que nada la reintenta. | Bajo hoy, porque procesar es escribir una línea de log; **Alto** con A-02 | Un despliegue o un reinicio de la instancia mientras el worker tiene un trabajo en la mano: en Render pasa con cada push que cambia `backend/`. | Con A-02: `BLMOVE` a una lista de trabajos en curso y `LREM` al terminar, con un barrido que devuelva a la cola los que lleven demasiado tiempo en curso; o Redis Streams con `XACK` y `XAUTOCLAIM`. Lo decide un ADR propio. Mientras tanto, la hoja se puede recuperar a mano desde la bitácora. **Cerrado en el taller de mensajería** ([ADR-0020](../adr/0020-entregar-los-trabajos-al-menos-una-vez-con-reintentos-y-lista-de-fallidos.md)): `BLMOVE` a una lista en curso, `LREM` como acuse y la recuperación de lo que quedó en curso al arrancar. El barrido por tiempo no hizo falta con un solo worker; queda para cuando haya dos (R-29). |
 | **R-23** | **La marca de idempotencia del worker va antes de procesar y vive en un Redis sin persistencia** ([ADR-0016](../adr/0016-acotar-la-espera-de-la-cola-y-hacer-idempotente-al-worker.md)). Hoy es correcto, porque procesar es registrar. Con A-02, una caída a mitad dejaría el trabajo marcado y sin hacer; y un reinicio del Key Value borra las marcas, así que un duplicado posterior pasaría. | Bajo | Construir A-02 sin mover la marca; o un reinicio del Key Value seguido de un reintento desde la bitácora. | Con A-02, la marca pasa a después de terminar, o a dos estados (en curso, con vencimiento corto, y hecho). La persistencia de las marcas se resuelve con la de la cola, cuando se cierre R-06. Está escrito en el docstring del worker. **Cerrado en el taller de mensajería** ([ADR-0020](../adr/0020-entregar-los-trabajos-al-menos-una-vez-con-reintentos-y-lista-de-fallidos.md)): la marca va después de procesar y antes del acuse. Sigue sin persistencia, con el resto de la cola (R-28). |
-| **R-24** | **La API no detecta una hoja subida dos veces** (MF-13). Si la respuesta de una carga se corta, el docente no sabe qué entró y puede volver a subir el lote; las hojas repetidas se almacenan y se encolan otra vez, con otro `trabajo_id`, así que la idempotencia del worker no las ve. | Medio | Una carga con la red inestable seguida de un reenvío; con A-02, dos calificaciones de la misma hoja. | Diseñado en la [sección 4 de la tabla](../evidencia/modos-de-fallo.md): clave `(examen_id, SHA-256 del contenido)` en la bitácora y un estado `ya_recibida` con el `trabajo_id` original, como cambio menor del contrato. Se construye antes de que A-02 califique. Mientras tanto, el sitio quita de la selección lo recibido y avisa cuando la respuesta no llegó. **A-02 ya califica y esto no se construyó:** una hoja subida dos veces se lee y se califica dos veces, con dos `hoja_id`, y la pantalla de carga la muestra dos veces. Sigue pendiente, con el mismo diseño. |
+| **R-24** | **La API no detecta una hoja subida dos veces** (MF-13). Si la respuesta de una carga se corta, el docente no sabe qué entró y puede volver a subir el lote; las hojas repetidas se almacenan y se encolan otra vez, con otro `trabajo_id`, así que la idempotencia del worker no las ve. | Medio | Una carga con la red inestable seguida de un reenvío; con A-02, dos calificaciones de la misma hoja. | Diseñado en la [sección 4 de la tabla](../evidencia/modos-de-fallo.md): clave `(examen_id, SHA-256 del contenido)` en la bitácora y un estado `ya_recibida` con el `trabajo_id` original, como cambio menor del contrato. Se construye antes de que A-02 califique. Mientras tanto, el sitio quita de la selección lo recibido y avisa cuando la respuesta no llegó. **A-02 ya califica y esto no se construyó:** una hoja subida dos veces se lee y se califica dos veces, con dos `hoja_id`, y la pantalla de carga la muestra dos veces. Sigue pendiente, con el mismo diseño.  **Aplazado en la entrega final** (matriz de retroalimentación, fila E-02): hace falta un estado nuevo en el contrato que el sitio tiene que mostrar, una migración de la bitácora en producción y medir antes si el sitio produce los mismos bytes al subir dos veces la misma foto. |
 | **R-25** | **En Render, el worker compartía 0,1 CPU y 512 MB con la API** y no se extrae ([ADR-0017](../adr/0017-no-extraer-ningun-modulo-del-monolito-todavia.md)). Con el OMR, un lote grande podía hacer más lenta la API mientras se procesaba, y EC-04 podía no cumplirse. **En el servidor del laboratorio** ([ADR-0021](../adr/0021-desplegar-en-el-servidor-del-laboratorio-con-el-sitio-compilado-en-el-ci.md)) el worker tiene su propio contenedor, con la misma imagen, 0,25 CPU y 96 MB, y la API 0,5 CPU y 384 MB: lo que queda es medir el worker cuando lea las marcas. **Medido con A-02** (EC-04, en local con esos límites): un lote de 200 en 3,6 min, el worker con todo su cuarto de CPU y 78 MiB de 96, y la API con el 14 % de un núcleo y 57 MiB. El margen de memoria del worker es de unos 14 MiB. | Bajo | Que EC-04 se mida con el OMR y no se cumpla, o que `/health` pase de 1 s mientras se procesa un lote. | Extraer el worker a un servicio propio, como describe la reversión de ADR-0017, después de cerrar R-06 con un almacén de objetos (sin eso, otro servicio no ve las hojas). |
 | **R-26** | **Saber el estado vigente de una hoja es releer toda la bitácora.** [ADR-0018](../adr/0018-dar-a-la-hoja-una-identidad-propia-y-derivar-su-estado-de-la-bitacora.md) la declara fuente de verdad, pero hoy la única lectura es `pendientes()`, que recorre el archivo entero, y ninguna ruta le permite al docente preguntar por una hoja: el reporte que tiene en pantalla es una instantánea que no se actualiza (V-3). **Desde A-03 hay esa ruta** (`GET /examenes/{examen_id}/resultados`), pero relee enteros los registros de resultados y de revisiones en cada consulta: unos 21 KB por hoja, unos 4 MB por un examen de 200, cada 3 s mientras la pantalla de carga espera notas. | **Medio** | Construir el reintento automático o una pantalla que consulte el estado, con una bitácora que crece con cada lote. | Una proyección del estado por `hoja_id`, reconstruible desde los hechos, cuando exista la primera consulta; con la base de R-06, una tabla de hechos con índice por `hoja_id`. Lo que no se hace: guardar el estado en una caché ([ADR-0019](../adr/0019-guardar-en-cache-las-propuestas-de-distractores.md), punto que lo excluye). |
 | **R-27** | **La caché de propuestas vive en la memoria de cada proceso** ([ADR-0019](../adr/0019-guardar-en-cache-las-propuestas-de-distractores.md)). Se vacía en cada despliegue, y con más de una instancia cada una tendría la suya: los aciertos bajarían y un profesor podría recibir propuestas distintas para la misma pregunta según la instancia que lo atienda. Dos pedidos simultáneos de una pregunta nueva salen los dos al proveedor. | Bajo | Escalar la API a más de una instancia o de un proceso; o que `GET /metricas` muestre pocos aciertos con tráfico real. | Mientras haya una instancia, se acepta. Si escala, la caché pasa a Redis con la misma clave y `SET … EX 86400`, detrás del mismo `GeneradorConCache`, junto con el presupuesto (R-18). |
@@ -2552,15 +2618,17 @@ mida.
 | **R-29** | **La recuperación de lo que quedó en curso supone un solo worker** ([ADR-0020](../adr/0020-entregar-los-trabajos-al-menos-una-vez-con-reintentos-y-lista-de-fallidos.md)). Al arrancar, el worker devuelve a la cola todo lo que está en `procesamiento:en-curso`: con dos workers, uno le quitaría al otro lo que está procesando, y ese trabajo se procesaría dos veces (lo absorbe la idempotencia, pero se desperdicia). | Bajo | Agregar un segundo worker, por ejemplo si EC-04 lo pide (ADR-0017). | Antes de un segundo worker, la cola pasa a Redis Streams con grupos de consumidores y `XAUTOCLAIM`, que reclama solo lo abandonado por tiempo. |
 | **R-30** | **La red de la UTB no resuelve `*.iscoutb.dev`** ([ADR-0021](../adr/0021-desplegar-en-el-servidor-del-laboratorio-con-el-sitio-compilado-en-el-ci.md)). Desde el campus, el DNS devuelve una dirección que no es la del servidor (198.135.184.22), así que el sitio y la API no abren en la universidad. Desde fuera, el DNS público los resuelve sin problema. | Medio | Una sustentación o una demostración desde la red de la universidad. | Presentar con datos móviles o desde fuera de esa red, y comprobarlo el día antes en el lugar donde se presente. |
 | **R-31** | **El servidor del curso es compartido, no hace copias de seguridad y borra los volúmenes después del 30-nov-2026** (ADR-0021). Las hojas, la bitácora y la cola sobreviven a los despliegues, pero no a una pérdida del servidor. Además, la cuota que anunció el panel el 29-oct (6 contenedores y 1 GB) todavía no está en `docs/politicas-uso.md` del manual, que dice 4 y 512 MB, y nuestros límites suman 576 MB. | Medio | Una falla del servidor, el 30-nov, o que la auditoría semanal aplique la cuota escrita. | Solo se cargan hojas sintéticas (RNF-12): perder el entorno no pierde datos reales. La copia y la retención son parte de R-06. Si se aplica la cuota escrita, la API vuelve a 256 MB (448 MB en total): aguanta tres lotes de EC-07 a la vez con margen y queda justa con cinco ([evidencia del despliegue](../evidencia/despliegue-iscoutb.md)). Desde [ADR-0022](../adr/0022-poner-un-presupuesto-de-carga-delante-del-almacen.md), lo que la ruta pública puede llenar del disco compartido tiene tope (AM-01). |
-| **R-32** | **Con 0,5 CPU por contenedor, cinco lotes de EC-07 a la vez no caben en el plazo del lote.** Medido en local con el compose del servidor: los cinco lotes tardan 11 s y entre el 8 y el 30 % de las hojas quedan `pendiente_de_encolar`. Quedan guardadas y en la bitácora, pero sin trabajo en la cola hasta que algo las reintente. Con tres lotes a la vez, ninguna. | Bajo: un docente carga un lote a la vez | Varios docentes cargando a la vez, o uno que sube varios lotes en paralelo. | El reintento automático de las hojas pendientes desde la bitácora, con A-02. Medir EC-07 en el servidor con un lote de 200 hojas. **No llegó con A-02:** el worker ya lee y califica, pero nada republica las hojas pendientes. Sigue siendo lo primero que mitiga este riesgo. |
+| **R-32** | **Con 0,5 CPU por contenedor, cinco lotes de EC-07 a la vez no caben en el plazo del lote.** Medido en local con el compose del servidor: los cinco lotes tardan 11 s y entre el 8 y el 30 % de las hojas quedan `pendiente_de_encolar`. Quedan guardadas y en la bitácora, pero sin trabajo en la cola hasta que algo las reintente. Con tres lotes a la vez, ninguna. | Bajo: un docente carga un lote a la vez | Varios docentes cargando a la vez, o uno que sube varios lotes en paralelo. | El reintento automático de las hojas pendientes desde la bitácora, con A-02. Medir EC-07 en el servidor con un lote de 200 hojas. **No llegó con A-02:** el worker ya lee y califica, pero nada republica las hojas pendientes. Sigue siendo lo primero que mitiga este riesgo. **Mitigado en la entrega final con [ADR-0032](../adr/0032-reencolar-desde-la-api-lo-que-quedo-pendiente-en-la-bitacora.md):** la API reencola lo pendiente cada 60 s, así que esas hojas se califican solas como mucho un minuto después; la medición en el servidor sigue pendiente (R-37). |
 | **R-33** | **El presupuesto de carga es global y vive en la memoria de la API** ([ADR-0022](../adr/0022-poner-un-presupuesto-de-carga-delante-del-almacen.md)). Un cliente puede gastar el cupo del día y dejar al docente sin carga hasta 24 horas, y cada despliegue devuelve el cupo entero: con diez despliegues más hasta el 30-nov, el peor caso sobre el disco sube de 7,5 a unos 10 GB. | Bajo; **Medio** con datos reales | Que alguien use la ruta en bucle, o que `lotes_rechazados_desde_el_arranque` crezca en `GET /metricas` sin que el equipo haya cargado. | A-05, con un cupo por docente. Si aparecen cortes, el presupuesto pasa a Redis, que en el servidor persiste. |
-| **R-34** | **El sistema de las imágenes base no se analiza** (amenaza AM-04 del [modelo de amenazas](../evidencia/modelo-de-amenazas.md)). El job `dependencias` mira los paquetes de Python y de Dart, no `python:3.12-slim`, `nginx-unprivileged:alpine` ni `redis:7-alpine`. | Medio | Una vulnerabilidad publicada en una de esas imágenes. | Escanear las imágenes en el pipeline, con la misma regla de no desplegar con un hallazgo sin decidir. Dueño: Josué, antes del proyecto final. |
+| **R-34** | **El sistema de las imágenes base no se analiza** (amenaza AM-04 del [modelo de amenazas](../evidencia/modelo-de-amenazas.md)). El job `dependencias` mira los paquetes de Python y de Dart, no `python:3.12-slim`, `nginx-unprivileged:alpine` ni `redis:7-alpine`. | Medio | Una vulnerabilidad publicada en una de esas imágenes. | Escanear las imágenes en el pipeline, con la misma regla de no desplegar con un hallazgo sin decidir. Dueño: Josué, antes del proyecto final.  **Aplazado en la entrega final** (matriz, fila E-04): las imágenes las construye Dokploy en el servidor desde el compose (ADR-0021), no el CI, así que una imagen construida y escaneada en el CI no es la que corre: tendría otra capa base, la del día en que se construyó. Escanear la de verdad pide que el CI construya la imagen y la publique en un registro del que Dokploy la tome, y eso cambia ADR-0021. |
 | **R-35** | **Cerrado con [ADR-0026](../adr/0026-registrar-y-habilitar-la-clave-desde-la-aplicacion.md): la clave se registra y se habilita desde la aplicación.** Era: **la clave de cada examen se copia a mano al volumen** hasta A-04 ([ADR-0023](../adr/0023-leer-las-hojas-en-posiciones-fijas-y-mandar-a-revision-lo-que-no-se-ve-bien.md)). Es un JSON por examen en `RUTA_CLAVES`, con su habilitación (quién y cuándo) escrita en el mismo archivo. `ClavesEnDisco` rechaza uno que no tenga la forma de una clave, pero no puede saber si una respuesta está equivocada: con una clave mal copiada, todas las hojas salen mal calificadas sin pasar por revisión. En el servidor, además, copiarla pide entrar al contenedor desde el panel, y eso no se ha probado. | Medio | Copiar la clave de otro examen, o con una letra corrida; o llegar a la demostración sin haber copiado ninguna (las hojas quedan «Sin nota», con el motivo). | A-04: registrar la clave desde la aplicación y que el docente la revise antes de habilitarla (RF-07). Mientras tanto, la pantalla de carga solo ofrece los exámenes que tienen clave, una hoja cuya clave no está habilitada queda «Sin nota» con ese motivo, y la copia en el servidor se ensaya antes de la demostración. |
 | **R-36** | **Cerrado con [ADR-0023](../adr/0023-leer-las-hojas-en-posiciones-fijas-y-mandar-a-revision-lo-que-no-se-ve-bien.md), punto 11:** la vuelta desde la lista en curso cuenta como un intento, y después de cuatro el trabajo va a fallidos con el motivo, salvo que ya se haya procesado; las demás hojas siguen. Era que **un trabajo cuyo worker muere volvía a la cola sin contar el intento** ([ADR-0020](../adr/0020-entregar-los-trabajos-al-menos-una-vez-con-reintentos-y-lista-de-fallidos.md)): `recuperar_en_curso` lo ponía otra vez a la cabeza de la cola, así que una hoja que mataba al worker lo volvía a matar en cada reinicio, y ninguna otra hoja se leía. Se encontró al documentar A-02, con un PNG blanco de 120 KB y 10 000 × 10 000 px que lo mataba por memoria en un contenedor de 96 MB; ese caso lo cierra además el tope por encabezado ([evidencia](../evidencia/medicion-lectura-omr.md#5-imágenes-que-piden-más-memoria-de-la-que-tiene-el-worker)). | Cerrado | Un error de OpenCV que tumbe el proceso, o una imagen que agote la memoria por otro camino. | Contar cada recuperación como un intento, en `consumo.recuperar_en_curso`, con tres pruebas contra Redis en `test_mensajeria.py`, validadas provocando la falla. Una hoja así queda en la lista de fallidos, donde una persona la ve. |
 | **R-37** | **EC-03 y EC-04 solo se han medido en local** ([medición de la S14](../evidencia/medicion-s14.md#6-entorno-de-la-medición)). Las cuatro corridas de cada uno (la del 6-nov con Docker y las tres de la S14 sin Docker) usaron los topes de CPU del servidor, pero no su red, su procesador ni la carga de los demás equipos; y la condición de EC-04 sobre la CPU y la memoria **del servidor** durante un lote no se midió. Lo que se sabe es que hay margen: 1,22 s de p95 contra 5 s, y 3,6 min contra 10. | Medio | Que el reto de corte o el proyecto final juzguen EC-03 o EC-04 en el entorno desplegado, o que el servidor cambie de topes o tenga más carga. | Medir en el servidor un lote de EC-04 y 20 hojas sueltas de EC-03 cuando se pueda copiar la clave al volumen (R-35), con el registro del panel para los tiempos (`medir_procesamiento analizar` ya lo lee) y la CPU y la memoria del servidor durante el lote. Hasta entonces, cada cifra de EC-03 y EC-04 dice «en local». |
 | **R-38** | **La entrada no limita los intentos** ([ADR-0025](../adr/0025-identificar-al-docente-con-una-sesion-firmada-y-una-lista-de-cuentas.md)). Probar contraseñas solo lo frenan scrypt, unos 50 ms por intento, y el mínimo de 10 caracteres. | Medio | Que alguien pruebe contraseñas contra `POST /sesion`; se vería como `entrada_rechazada` seguidos en el registro. | Un límite de intentos por correo y por IP, en memoria como los presupuestos, si el registro muestra intentos seguidos. |
 | **R-39** | **Un token no se revoca antes de vencer** ([ADR-0025](../adr/0025-identificar-al-docente-con-una-sesion-firmada-y-una-lista-de-cuentas.md)). | Bajo | Una sesión robada o un docente que deja el curso. | Vence a las 12 horas; quitar la cuenta de `DOCENTES` o cambiar `SESION_SECRETO` y desplegar la cierra, porque cada petición comprueba la lista. |
 | **R-40** | **El token vive en el almacenamiento del navegador** ([ADR-0025](../adr/0025-identificar-al-docente-con-una-sesion-firmada-y-una-lista-de-cuentas.md)), al alcance de los scripts de la página. | Bajo | Un script ajeno en el sitio. | El sitio no muestra HTML de terceros ni de usuarios, y el token vence a las 12 horas. Una cookie no sirve: en web, Flutter baja los recortes sin credenciales. |
+| **R-41** | **nginx arranca un worker por CPU del servidor, no por la CPU del contenedor** (`worker_processes auto` de la imagen `nginx-unprivileged`). Medido: unos 3 MiB por worker (4,8 MiB con uno, 7,8 con dos, [evidencia](../evidencia/huella-web-y-api.md)). | Bajo | Que el servidor del laboratorio tenga diez CPUs o más: el contenedor del sitio se acercaría a sus 32 MB. | Mirar la memoria del contenedor `web` en el panel; si se acerca al límite, reemplazar la configuración principal de la imagen con `worker_processes 1`, probándola antes en el servidor. |
+| **R-42** | **Un trabajo que la bitácora da por encolado puede perderse dentro de Redis** en el último segundo antes del AOF (`appendfsync everysec`, R-28). El reencolado de [ADR-0032](../adr/0032-reencolar-desde-la-api-lo-que-quedo-pendiente-en-la-bitacora.md) no lo ve, porque la entrada ya está confirmada. | Bajo | Una caída brusca de Redis (corte del servidor, `SIGKILL`) en el segundo que sigue a una carga. | Conciliar la bitácora con los resultados: las encoladas hace más de N minutos, sin resultado y en ninguna lista de la cola, se reencolan. Pide su propio ADR; la idempotencia por `trabajo_id` ya lo permite. |
 
 ## 11.1 Amenazas aceptadas (S13)
 
@@ -2593,6 +2661,10 @@ que nadie dijo.
 recomendaciones), cada señalamiento entra en esta tabla con quién lo hizo, lo que el equipo
 respondió y su estado, aunque el equipo decida no corregirlo.
 
+**En la entrega final tampoco hubo señalamientos de pares por escrito.** La retroalimentación que
+llegó fue la evaluación técnica del profesor al corte final (25-nov); está en 11.4 y, recomendación
+por recomendación, en la [matriz de retroalimentación](../entrega-final/matriz-de-retroalimentacion.md).
+
 ## 11.3 Lo que dejó la medición de la S14
 
 Lo que no vino de los pares sino de medir: separado en lo que se **conoce**, porque se midió; lo
@@ -2613,6 +2685,24 @@ palabras que la tabla anterior. El detalle está en la
 | La CPU y la memoria del servidor durante un lote, que es la condición de EC-04 | Se ignora | **Pendiente** | R-37 |
 | Qué parte de las preguntas va a revisión con exámenes reales | Se ignora | **Pendiente** | R-04 |
 | Cómo se leen fotos de celular tomadas de día | Se ignora | **Pendiente** | R-01 |
+
+
+## 11.4 Lo que dejó la retroalimentación del corte final
+
+La evaluación técnica del corte final (25-nov) hizo cuatro recomendaciones, y el equipo sumó las
+que salían de sus propios riesgos abiertos. Cada una, con su clasificación, su motivo y sus
+commits, está en la [matriz de retroalimentación](../entrega-final/matriz-de-retroalimentacion.md);
+aquí, lo que cambió en los riesgos.
+
+| Qué | Estado | Dónde sigue |
+|---|---|---|
+| Probar la recuperación ante una interrupción con el SHA evaluado | **Corregido:** la prueba encontró que lo pendiente en la bitácora no se calificaba nunca, y ADR-0032 lo corrigió | 6.13, R-32 (mitigado), R-42 (nuevo) |
+| Comparar la huella web y la de la API | **Corregido:** medido; ninguna de las dos comprimía, y ADR-0034 lo corrigió | [Evidencia](../evidencia/huella-web-y-api.md), R-41 (nuevo) |
+| Inventario de hallazgos de severidad alta y su clasificación | **Corregido** para producción; cinco rechazados con su motivo (ADR-0031) | [Inventario](../evidencia/inventario-de-hallazgos.md) |
+| El SHA servido y la ejecución de punta a punta | **Corregido:** `/health` dice el commit (ADR-0033) y la prueba de humo corre en cada push | 6.1, 7.1 |
+| Detectar una hoja subida dos veces | **Pendiente**, aplazado con su motivo | R-24 |
+| Escanear las imágenes base | **Pendiente**, aplazado con su motivo | R-34 |
+| EC-03 y EC-04 en el servidor | **Pendiente** | R-37 |
 
 ---
 
