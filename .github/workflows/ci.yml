@@ -115,8 +115,25 @@ jobs:
         run: pytest -v tests/test_mensajeria.py
         working-directory: backend
 
+      # Mismo criterio, para la recuperación ante una interrupción del corte final: el worker muere
+      # con SIGKILL a mitad del lote, con el Redis de este job y el worker como proceso aparte.
+      # Ninguna hoja se pierde ni se califica dos veces en lo que ve el docente. La suite completa
+      # la vuelve a correr.
+      - name: Recuperación ante una interrupción (corte final)
+        run: pytest -v tests/test_recuperacion_ante_interrupcion.py
+        working-directory: backend
+
       - name: Suite completa del backend
         run: pytest -v
+        working-directory: backend
+
+      # La ejecución de punta a punta de este commit (corte final, ADR-0033): arranca la API y el
+      # worker como procesos, con el Redis de este job, y hace lo que hace un docente: entra, crea
+      # un examen, registra la clave, sube tres hojas con respuestas conocidas y comprueba sus
+      # notas (5,0, 2,5 y 0,0), el panel y que /health diga este SHA. Contra el servidor del
+      # laboratorio corre a mano, con .github/workflows/humo.yml.
+      - name: Prueba de humo de punta a punta (API y worker como procesos)
+        run: python -m herramientas.prueba_de_humo --local --redis-del-entorno
         working-directory: backend
 
   frontend-tests:

@@ -1,0 +1,53 @@
+name: Prueba de humo contra el servidor
+
+# La prueba de humo contra el servidor del laboratorio (corte final, ADR-0033): comprueba que el
+# sitio y la API sirvan el commit esperado y hace el flujo del docente de punta a punta con una
+# cuenta dedicada. Corre a mano desde Actions › «Prueba de humo contra el servidor» › Run workflow,
+# después de que Dokploy termina de desplegar: el push a master no espera al despliegue, así que
+# no puede encadenarse sola al CI.
+#
+# Necesita dos secretos del repositorio, QUANTIA_HUMO_CORREO y QUANTIA_HUMO_CONTRASENA: una cuenta
+# de DOCENTES que se use solo para esto, porque cada corrida deja un examen «Prueba de humo …» en
+# ella. El informe queda en el resumen del run.
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: "SHA que deben servir el sitio y la API (vacío: el de master en esta corrida)"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  humo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: |
+          pip install --only-binary :all: --require-hashes -r backend/requirements.txt
+      - name: Prueba de humo contra el servidor del laboratorio
+        working-directory: backend
+        shell: bash
+        env:
+          QUANTIA_CORREO: ${{ secrets.QUANTIA_HUMO_CORREO }}
+          QUANTIA_CONTRASENA: ${{ secrets.QUANTIA_HUMO_CONTRASENA }}
+          REVISION: ${{ inputs.revision || github.sha }}
+        run: |
+          python -m herramientas.prueba_de_humo \
+            --url https://api-calificacion.iscoutb.dev \
+            --sitio https://calificacion.iscoutb.dev \
+            --revision "$REVISION" > informe.json
+      - name: Informe en el resumen del run
+        if: always()
+        working-directory: backend
+        run: |
+          {
+            echo "## Prueba de humo contra el servidor"
+            echo '```json'
+            cat informe.json 2>/dev/null || echo "sin informe"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
