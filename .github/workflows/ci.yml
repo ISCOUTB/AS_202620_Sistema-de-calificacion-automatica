@@ -200,6 +200,12 @@ jobs:
           fi
           # Con `/.` se copia el contenido: la carpeta ya existe, con su `.gitkeep`.
           cp -r frontend/build/web/. deploy/sitio/web/
+          # La versión comprimida de lo que baja el navegador en la primera carga, junto a cada
+          # archivo: nginx la manda a quien acepta gzip sin comprimir al servir (ADR-0034). CanvasKit
+          # no: el sitio la pide a www.gstatic.com.
+          find deploy/sitio/web -path deploy/sitio/web/canvaskit -prune -o -type f \
+            \( -name '*.js' -o -name '*.json' -o -name '*.html' -o -name '*.ttf' -o -name '*.otf' \) \
+            -size +1k -exec gzip -k -9 -n {} +
           # Qué commit de master está desplegado: https://calificacion.iscoutb.dev/revision.txt
           echo "$GITHUB_SHA" > deploy/sitio/web/revision.txt
           # Y el de la API, que la imagen copia con el resto de api/ y GET /health devuelve en
