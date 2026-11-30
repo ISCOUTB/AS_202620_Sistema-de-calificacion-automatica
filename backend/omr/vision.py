@@ -188,13 +188,24 @@ def tamano_del_encabezado(contenido: bytes) -> tuple[str, int, int] | None:
     se confunde con el de la miniatura que trae el EXIF de una foto, que va dentro de uno de
     ellos."""
     if contenido.startswith(b"\x89PNG\r\n\x1a\n") and contenido[12:16] == b"IHDR":
-        if len(contenido) < 24:
-            return None
-        ancho = int.from_bytes(contenido[16:20], "big")
-        alto = int.from_bytes(contenido[20:24], "big")
-        return "png", ancho, alto
-    if not contenido.startswith(b"\xff\xd8"):
+        return _tamano_png(contenido)
+    if contenido.startswith(b"\xff\xd8"):
+        return _tamano_jpeg(contenido)
+    return None
+
+
+def _tamano_png(contenido: bytes) -> tuple[str, int, int] | None:
+    """El tamaño de un PNG, que va siempre en el mismo lugar del bloque IHDR."""
+    if len(contenido) < 24:
         return None
+    ancho = int.from_bytes(contenido[16:20], "big")
+    alto = int.from_bytes(contenido[20:24], "big")
+    return "png", ancho, alto
+
+
+def _tamano_jpeg(contenido: bytes) -> tuple[str, int, int] | None:
+    """El tamaño de un JPEG: recorre los marcadores, saltando cada bloque por su largo, hasta el
+    primer SOF. None si llega a los datos o al final sin encontrarlo, o si un largo no cuadra."""
     posicion = 2
     while posicion + 4 <= len(contenido):
         if contenido[posicion] != 0xFF:
@@ -211,17 +222,22 @@ def tamano_del_encabezado(contenido: bytes) -> tuple[str, int, int] | None:
         if marcador in (0xD9, 0xDA):
             # El fin de la imagen o el comienzo de los datos, sin haber dicho el tamaño.
             return None
-        largo = int.from_bytes(contenido[posicion + 2 : posicion + 4], "big")
         if marcador in _MARCADORES_DE_TAMANO_JPEG:
-            if posicion + 9 > len(contenido):
-                return None
-            alto = int.from_bytes(contenido[posicion + 5 : posicion + 7], "big")
-            ancho = int.from_bytes(contenido[posicion + 7 : posicion + 9], "big")
-            return "jpeg", ancho, alto
+            return _tamano_del_sof(contenido, posicion)
+        largo = int.from_bytes(contenido[posicion + 2 : posicion + 4], "big")
         if largo < 2:
             return None
         posicion += 2 + largo
     return None
+
+
+def _tamano_del_sof(contenido: bytes, posicion: int) -> tuple[str, int, int] | None:
+    """El alto y el ancho que trae el marcador SOF que empieza en `posicion`."""
+    if posicion + 9 > len(contenido):
+        return None
+    alto = int.from_bytes(contenido[posicion + 5 : posicion + 7], "big")
+    ancho = int.from_bytes(contenido[posicion + 7 : posicion + 9], "big")
+    return "jpeg", ancho, alto
 
 
 def decodificar(contenido: bytes) -> Imagen:

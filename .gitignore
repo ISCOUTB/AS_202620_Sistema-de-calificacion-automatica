@@ -38,3 +38,6 @@ deploy/sitio/web/*
 *.iml
 .DS_Store
 Thumbs.db
+
+# El commit que sirve la API (ADR-0033): lo escribe el CI solo en la rama despliegue.
+backend/api/revision.txt

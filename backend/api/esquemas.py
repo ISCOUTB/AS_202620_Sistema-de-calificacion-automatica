@@ -81,7 +81,10 @@ from infraestructura.modelo import (
 # los guarda para una pregunta, `GET` los lista y `DELETE /distractores/guardados/{llave}` los
 # quita. Y guarda las preguntas que el docente agrega (ADR-0030): `GET` y `POST /preguntas`, y
 # `DELETE /preguntas/{llave}`. Solo agrega rutas, así que sube la menor.
-VERSION_DEL_CONTRATO = "3.1.0"
+#
+# 3.2.0 agrega `revision` a la respuesta de `GET /health`: el commit que está sirviendo la API
+# (ADR-0033). Un campo nuevo en una respuesta no rompe a quien la lee, así que sube la menor.
+VERSION_DEL_CONTRATO = "3.2.0"
 
 EstadoDeHoja = Literal["encolada", "pendiente_de_encolar"]
 
@@ -115,10 +118,18 @@ if get_args(OpcionDeRespuesta) != OPCIONES_DE_RESPUESTA:
 
 
 class RespuestaDeSalud(BaseModel):
-    """Lo que devuelve la sonda de vida. Hoy tiene un unico valor posible y el esquema lo dice
-    asi: declararlo como texto libre prometeria una variedad que la ruta no tiene."""
+    """Lo que devuelve la sonda de vida. `status` tiene un unico valor posible y el esquema lo dice
+    asi: declararlo como texto libre prometeria una variedad que la ruta no tiene. `revision` dice
+    que commit esta respondiendo (ADR-0033)."""
 
     status: Literal["ok"] = Field(description="Unico valor posible mientras la API responde.")
+    revision: str = Field(
+        description=(
+            "El SHA del commit de master que sirve esta API, el mismo que el sitio publica en "
+            "/revision.txt, o «desconocida» si la imagen se construyo fuera de la rama despliegue."
+        ),
+        examples=["e8de66ab21828bb4bca3fc5441231d5608cae864"],
+    )
 
 
 class HojaAceptadaEnRespuesta(BaseModel):

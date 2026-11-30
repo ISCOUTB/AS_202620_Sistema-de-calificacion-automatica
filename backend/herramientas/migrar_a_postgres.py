@@ -27,6 +27,7 @@ import sys
 from pathlib import Path
 
 import psycopg
+from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from infraestructura.almacen import RUTA_ALMACEN_POR_OMISION
@@ -75,7 +76,11 @@ def migrar(
                 return {"omitida": "la bitácora de la base ya tiene datos"}
         ocupadas = []
         for tabla in TABLAS:
-            fila = conexion.execute(f"SELECT EXISTS (SELECT 1 FROM {tabla})").fetchone()
+            # El nombre de la tabla va como identificador, no pegado al texto: aunque `TABLAS` es
+            # una constante, así la consulta no se arma con texto y el análisis estático no tiene
+            # que creerle a nadie (bandit B608, revisión del corte final).
+            consulta = sql.SQL("SELECT EXISTS (SELECT 1 FROM {})").format(sql.Identifier(tabla))
+            fila = conexion.execute(consulta).fetchone()
             if fila is not None and fila[0]:
                 ocupadas.append(tabla)
         if ocupadas and not (forzar or si_hace_falta):

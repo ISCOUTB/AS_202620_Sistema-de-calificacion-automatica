@@ -1026,8 +1026,16 @@
         "type": "object"
       },
       "RespuestaDeSalud": {
-        "description": "Lo que devuelve la sonda de vida. Hoy tiene un unico valor posible y el esquema lo dice\nasi: declararlo como texto libre prometeria una variedad que la ruta no tiene.",
+        "description": "Lo que devuelve la sonda de vida. `status` tiene un unico valor posible y el esquema lo dice\nasi: declararlo como texto libre prometeria una variedad que la ruta no tiene. `revision` dice\nque commit esta respondiendo (ADR-0033).",
         "properties": {
+          "revision": {
+            "description": "El SHA del commit de master que sirve esta API, el mismo que el sitio publica en /revision.txt, o «desconocida» si la imagen se construyo fuera de la rama despliegue.",
+            "examples": [
+              "e8de66ab21828bb4bca3fc5441231d5608cae864"
+            ],
+            "title": "Revision",
+            "type": "string"
+          },
           "status": {
             "const": "ok",
             "description": "Unico valor posible mientras la API responde.",
@@ -1036,7 +1044,8 @@
           }
         },
         "required": [
-          "status"
+          "status",
+          "revision"
         ],
         "title": "RespuestaDeSalud",
         "type": "object"
@@ -1521,7 +1530,7 @@
   "info": {
     "description": "Interfaz HTTP de QuantIA, sistema de calificación de exámenes de opción múltiple. Hoy cubre el aspecto A-01 (carga de hojas escaneadas para calificación) y el A-06 (propuesta opcional de distractores diagnósticos), con el presupuesto que protege la cuota del proveedor de LLM y su métrica en `GET /metricas` (EC-09). Desde la S13, un presupuesto de carga limita las hojas por lote y los bytes por día (ADR-0022). Desde ADR-0025, todas las rutas salvo `/health`, `/metricas` y `POST /sesion` piden el token de una sesión en `Authorization: Bearer`.",
     "title": "QuantIA",
-    "version": "3.1.0"
+    "version": "3.2.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -2304,6 +2313,7 @@
     },
     "/health": {
       "get": {
+        "description": "Responde mientras la API está arriba, sin sesión, y dice qué commit está sirviendo: la URL,\nla disponibilidad y el SHA servido son tres evidencias distintas (ADR-0033).",
         "operationId": "salud_health_get",
         "responses": {
           "200": {

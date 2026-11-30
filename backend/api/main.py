@@ -55,6 +55,7 @@ from api.esquemas import (
     SolicitudDeSesion,
 )
 from api.limite_del_cuerpo import LimiteDelCuerpo
+from api.revision import revision_servida
 from api.settings import (
     ALLOWED_ORIGIN,
     CARGA_HOJAS_POR_LOTE,
@@ -503,7 +504,9 @@ _EXAMEN_SUYO: dict[int | str, dict] = {
 
 @app.get("/health", summary="Sonda de vida", response_description="La API responde.")
 def salud() -> RespuestaDeSalud:
-    return RespuestaDeSalud(status="ok")
+    """Responde mientras la API está arriba, sin sesión, y dice qué commit está sirviendo: la URL,
+    la disponibilidad y el SHA servido son tres evidencias distintas (ADR-0033)."""
+    return RespuestaDeSalud(status="ok", revision=revision_servida())
 
 
 # La misma sonda para `HEAD`, que es el método con el que la consulta el monitor externo que

@@ -25,8 +25,8 @@ from datetime import datetime
 from typing import Any
 
 from calificacion import recalcular, resoluciones_vigentes
-from infraestructura.bitacora import LectorDeRecepciones
-from infraestructura.modelo import CODIGO_COMPLETO, POR_REVISAR
+from infraestructura.bitacora import LectorDeRecepciones, RecepcionDeHoja
+from infraestructura.modelo import CODIGO_COMPLETO, POR_REVISAR, ResolucionDelProfesor
 from infraestructura.resultados import LectorDeResultados, calificacion_del_hecho
 from infraestructura.revisiones import LectorDeRevisiones
 
@@ -96,55 +96,75 @@ def revision_del_examen(
     revisiones: LectorDeRevisiones | None = None,
     recepciones: LectorDeRecepciones | None = None,
 ) -> RevisionDelExamen:
+    """Las hojas con nota que tienen preguntas en revisión, cada una con lo resuelto encima. Una
+    hoja sin nota (leída sin clave o ilegible) no entra: no hay veredicto que revisar."""
     resueltas = {} if revisiones is None else revisiones.resoluciones_del_examen(examen_id)
     llegadas = {} if recepciones is None else recepciones.recepciones_del_examen(examen_id)
     hojas = []
     for hoja_id, hecho in _ultimos_hechos(examen_id, lector).items():
-        calificacion = calificacion_del_hecho(hecho)
-        if calificacion is None:
-            continue
-        en_revision = [r.numero for r in calificacion.preguntas if r.veredicto == POR_REVISAR]
-        if not en_revision:
-            continue
-        vigentes = resoluciones_vigentes(calificacion, resueltas.get(hoja_id, ()))
-        nota = recalcular(calificacion, vigentes) if vigentes else calificacion
-        por_numero = {resolucion.numero: resolucion for resolucion in vigentes}
-        lectura = hecho.get("lectura") or {}
-        filas = {fila["numero"]: fila for fila in lectura.get("preguntas", ())}
-        recortes = hecho.get("recortes") or {}
-        preguntas = []
-        for numero in en_revision:
-            resolucion = por_numero.get(numero)
-            preguntas.append(
-                PreguntaEnRevision(
-                    numero=numero,
-                    burbujas=tuple(
-                        BurbujaEnRevision(b["opcion"], b["tipo"], b["confianza"])
-                        for b in filas.get(numero, {}).get("burbujas", ())
-                    ),
-                    con_recorte=str(numero) in recortes,
-                    resuelta=resolucion is not None,
-                    opcion_resuelta=None if resolucion is None else resolucion.opcion,
-                    resuelta_por=None if resolucion is None else resolucion.por,
-                    resuelta_en=None if resolucion is None else resolucion.en,
-                    opcion_sugerida=filas.get(numero, {}).get("opcion_sugerida"),
-                )
-            )
-        llegada = llegadas.get(hoja_id)
-        codigo = lectura.get("codigo") or {}
-        hojas.append(
-            HojaEnRevision(
-                hoja_id=hoja_id,
-                nota_en_decimas=nota.nota_en_decimas,
-                provisional=nota.provisional,
-                codigo_completo=codigo.get("estado") == CODIGO_COMPLETO,
-                preguntas=tuple(preguntas),
-                nombre_archivo=None if llegada is None else llegada.nombre_archivo,
-                recibida_en=None if llegada is None else llegada.recibida_en,
-                codigo=codigo.get("valor"),
-            )
-        )
+        hoja = _hoja_en_revision(hoja_id, hecho, resueltas.get(hoja_id, ()), llegadas.get(hoja_id))
+        if hoja is not None:
+            hojas.append(hoja)
     return RevisionDelExamen(examen_id=examen_id, hojas=tuple(hojas))
+
+
+def _hoja_en_revision(
+    hoja_id: str,
+    hecho: dict[str, Any],
+    resoluciones: tuple[ResolucionDelProfesor, ...],
+    llegada: RecepcionDeHoja | None,
+) -> HojaEnRevision | None:
+    """La hoja como la ve la pantalla de revisión, o None si no tiene nada que revisar."""
+    calificacion = calificacion_del_hecho(hecho)
+    if calificacion is None:
+        return None
+    en_revision = [r.numero for r in calificacion.preguntas if r.veredicto == POR_REVISAR]
+    if not en_revision:
+        return None
+    vigentes = resoluciones_vigentes(calificacion, resoluciones)
+    nota = recalcular(calificacion, vigentes) if vigentes else calificacion
+    por_numero = {resolucion.numero: resolucion for resolucion in vigentes}
+    lectura = hecho.get("lectura") or {}
+    filas = {fila["numero"]: fila for fila in lectura.get("preguntas", ())}
+    recortes = hecho.get("recortes") or {}
+    codigo = lectura.get("codigo") or {}
+    return HojaEnRevision(
+        hoja_id=hoja_id,
+        nota_en_decimas=nota.nota_en_decimas,
+        provisional=nota.provisional,
+        codigo_completo=codigo.get("estado") == CODIGO_COMPLETO,
+        preguntas=tuple(
+            _pregunta_en_revision(
+                numero, filas.get(numero, {}), str(numero) in recortes, por_numero.get(numero)
+            )
+            for numero in en_revision
+        ),
+        nombre_archivo=None if llegada is None else llegada.nombre_archivo,
+        recibida_en=None if llegada is None else llegada.recibida_en,
+        codigo=codigo.get("valor"),
+    )
+
+
+def _pregunta_en_revision(
+    numero: int,
+    fila: dict[str, Any],
+    con_recorte: bool,
+    resolucion: ResolucionDelProfesor | None,
+) -> PreguntaEnRevision:
+    """Una pregunta en revisión: lo que vio la lectura y, si ya se resolvió, quién y qué."""
+    return PreguntaEnRevision(
+        numero=numero,
+        burbujas=tuple(
+            BurbujaEnRevision(b["opcion"], b["tipo"], b["confianza"])
+            for b in fila.get("burbujas", ())
+        ),
+        con_recorte=con_recorte,
+        resuelta=resolucion is not None,
+        opcion_resuelta=None if resolucion is None else resolucion.opcion,
+        resuelta_por=None if resolucion is None else resolucion.por,
+        resuelta_en=None if resolucion is None else resolucion.en,
+        opcion_sugerida=fila.get("opcion_sugerida"),
+    )
 
 
 def referencia_del_recorte(

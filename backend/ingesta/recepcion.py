@@ -25,7 +25,7 @@ from infraestructura.bitacora import BitacoraDeRecepcion
 from infraestructura.cola import (
     ESPERA_AL_PUBLICAR_SEGUNDOS,
     ColaNoDisponible,
-    preparar_trabajo,
+    Trabajo,
     publicar,
 )
 from infraestructura.modelo import (
@@ -186,42 +186,9 @@ def recibir_lote(
             rechazados.append(ArchivoRechazado(nombre_archivo=archivo.nombre, motivo=motivo))
             continue
 
-        try:
-            referencia = almacen.guardar(examen_id, archivo.nombre, archivo.contenido)
-        except OSError:
-            rechazados.append(
-                ArchivoRechazado(nombre_archivo=archivo.nombre, motivo=NO_SE_PUDO_GUARDAR)
-            )
-            continue
-
-        # La identidad de la hoja (ADR-0018), distinta de la de su trabajo: el trabajo es un
-        # encargo de procesarla, y la hoja puede tener más de uno.
-        hoja_id = str(uuid.uuid4())
-        trabajo = preparar_trabajo(
-            {
-                "hoja_id": hoja_id,
-                "examen_id": examen_id,
-                "referencia": referencia,
-                "nombre_archivo": archivo.nombre,
-            }
-        )
-        try:
-            bitacora.registrar(
-                EntradaDeBitacora(
-                    trabajo_id=trabajo.id,
-                    examen_id=examen_id,
-                    referencia=referencia,
-                    nombre_archivo=archivo.nombre,
-                    hoja_id=hoja_id,
-                )
-            )
-        except OSError:
-            # La imagen quedó en el almacén, pero sin entrada en la bitácora nadie sabría que
-            # está ahí, y publicarla así es lo que ADR-0006 prohíbe. Se rechaza sin encolar; el
-            # archivo huérfano no lo lee nadie y no cambia ninguna nota.
-            rechazados.append(
-                ArchivoRechazado(nombre_archivo=archivo.nombre, motivo=NO_SE_PUDO_REGISTRAR)
-            )
+        guardada = _guardar_y_registrar(examen_id, archivo, almacen, bitacora)
+        if isinstance(guardada, ArchivoRechazado):
+            rechazados.append(guardada)
             continue
 
         if cola_disponible and reloj() - inicio > plazo_para_encolar_segundos:
@@ -231,49 +198,23 @@ def recibir_lote(
                 extra={"evento": "plazo_de_encolado_vencido", "examen": examen_id},
             )
 
-        if not cola_disponible:
-            estado = PENDIENTE_DE_ENCOLAR
-        else:
+        estado = PENDIENTE_DE_ENCOLAR
+        if cola_disponible:
             try:
-                publicar(cliente_cola, nombre_cola, trabajo)
+                publicar_y_confirmar(cliente_cola, nombre_cola, guardada, bitacora)
             except ColaNoDisponible:
                 cola_disponible = False
-                estado = PENDIENTE_DE_ENCOLAR
             else:
                 estado = ENCOLADA
-                # El primer eslabón del rastro de un mensaje (ADR-0020): los eventos del worker
-                # llevan el mismo `trabajo` y la misma `hoja`.
-                logger.info(
-                    "Trabajo publicado",
-                    extra={
-                        "evento": "trabajo_publicado",
-                        "trabajo": trabajo.id,
-                        "hoja": hoja_id,
-                        "examen": examen_id,
-                        "cola": nombre_cola,
-                    },
-                )
-                try:
-                    bitacora.confirmar_encolada(trabajo.id)
-                except OSError as error:
-                    logger.warning(
-                        "Hoja encolada sin confirmación en la bitácora",
-                        extra={
-                            "evento": "encolada_sin_confirmar",
-                            "trabajo": trabajo.id,
-                            "examen": examen_id,
-                            "error": str(error),
-                        },
-                    )
 
         aceptadas.append(
             HojaAceptada(
                 examen_id=examen_id,
                 nombre_archivo=archivo.nombre,
-                referencia=referencia,
-                trabajo_id=trabajo.id,
+                referencia=guardada.referencia,
+                trabajo_id=guardada.trabajo_id,
                 recibida_en=datetime.now(timezone.utc),
-                hoja_id=hoja_id,
+                hoja_id=guardada.hoja_id,
                 estado=estado,
             )
         )
@@ -283,3 +224,91 @@ def recibir_lote(
         aceptadas=tuple(aceptadas),
         rechazados=tuple(rechazados),
     )
+
+
+def _guardar_y_registrar(
+    examen_id: str,
+    archivo: ArchivoCargado,
+    almacen: AlmacenDeImagenes,
+    bitacora: BitacoraDeRecepcion,
+) -> EntradaDeBitacora | ArchivoRechazado:
+    """Los dos primeros pasos de una hoja válida: guardarla y anotarla en la bitácora antes de
+    que exista el riesgo de que la cola falle (ADR-0006). Devuelve la entrada anotada, o el
+    rechazo con su motivo si el almacén o la bitácora fallaron: la hoja no entró."""
+    try:
+        referencia = almacen.guardar(examen_id, archivo.nombre, archivo.contenido)
+    except OSError:
+        return ArchivoRechazado(nombre_archivo=archivo.nombre, motivo=NO_SE_PUDO_GUARDAR)
+
+    # La identidad de la hoja (ADR-0018), distinta de la de su trabajo: el trabajo es un
+    # encargo de procesarla, y la hoja puede tener más de uno. El identificador del trabajo se
+    # acuña aquí, sin tocar la cola, porque la bitácora tiene que guardarlo antes de publicar
+    # (como hace `preparar_trabajo`); el trabajo se arma con él al publicar.
+    hoja_id = str(uuid.uuid4())
+    entrada = EntradaDeBitacora(
+        trabajo_id=str(uuid.uuid4()),
+        examen_id=examen_id,
+        referencia=referencia,
+        nombre_archivo=archivo.nombre,
+        hoja_id=hoja_id,
+    )
+    try:
+        bitacora.registrar(entrada)
+    except OSError:
+        # La imagen quedó en el almacén, pero sin entrada en la bitácora nadie sabría que está
+        # ahí, y publicarla así es lo que ADR-0006 prohíbe. Se rechaza sin encolar; el archivo
+        # huérfano no lo lee nadie y no cambia ninguna nota.
+        return ArchivoRechazado(nombre_archivo=archivo.nombre, motivo=NO_SE_PUDO_REGISTRAR)
+    return entrada
+
+
+def trabajo_de_la_entrada(entrada: EntradaDeBitacora) -> Trabajo:
+    """El trabajo que corresponde a una entrada de la bitácora, con su mismo `trabajo_id` y la
+    misma hoja: publicarlo dos veces es publicar el mismo encargo, que el worker procesa una
+    sola vez (ADR-0016)."""
+    return Trabajo(
+        id=entrada.trabajo_id,
+        payload={
+            "hoja_id": entrada.hoja_id,
+            "examen_id": entrada.examen_id,
+            "referencia": entrada.referencia,
+            "nombre_archivo": entrada.nombre_archivo,
+        },
+        emitido_en=datetime.now(timezone.utc).isoformat(),
+    )
+
+
+def publicar_y_confirmar(
+    cliente_cola, nombre_cola: str, entrada: EntradaDeBitacora, bitacora: BitacoraDeRecepcion
+) -> None:
+    """Publica el trabajo de una hoja ya anotada y confirma en la bitácora que quedó encolada.
+
+    Levanta `ColaNoDisponible` si la cola no lo recibió; la entrada sigue pendiente. Si lo que
+    falla es la confirmación, la hoja está encolada igual: se avisa en el registro y la bitácora
+    la seguirá dando por pendiente, y si alguien la vuelve a publicar llega con el mismo
+    `trabajo_id`, que el worker procesa una sola vez (ADR-0016)."""
+    publicar(cliente_cola, nombre_cola, trabajo_de_la_entrada(entrada))
+    # El primer eslabón del rastro de un mensaje (ADR-0020): los eventos del worker llevan el
+    # mismo `trabajo` y la misma `hoja`.
+    logger.info(
+        "Trabajo publicado",
+        extra={
+            "evento": "trabajo_publicado",
+            "trabajo": entrada.trabajo_id,
+            "hoja": entrada.hoja_id,
+            "examen": entrada.examen_id,
+            "cola": nombre_cola,
+        },
+    )
+    try:
+        bitacora.confirmar_encolada(entrada.trabajo_id)
+    except OSError as error:
+        logger.warning(
+            "Hoja encolada sin confirmación en la bitácora",
+            extra={
+                "evento": "encolada_sin_confirmar",
+                "trabajo": entrada.trabajo_id,
+                "examen": entrada.examen_id,
+                "error": str(error),
+            },
+        )

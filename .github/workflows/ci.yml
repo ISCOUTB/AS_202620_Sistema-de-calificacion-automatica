@@ -185,12 +185,15 @@ jobs:
           cp -r frontend/build/web/. deploy/sitio/web/
           # Qué commit de master está desplegado: https://calificacion.iscoutb.dev/revision.txt
           echo "$GITHUB_SHA" > deploy/sitio/web/revision.txt
+          # Y el de la API, que la imagen copia con el resto de api/ y GET /health devuelve en
+          # `revision` (ADR-0033). Los dos dicen lo mismo: el sitio y la API salen del mismo commit.
+          echo "$GITHUB_SHA" > backend/api/revision.txt
           # Que SonarCloud no analice el JavaScript compilado de esta rama.
           echo "sonar.exclusions=deploy/sitio/web/**" > .sonarcloud.properties
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B despliegue
-          git add -f deploy/sitio/web .sonarcloud.properties
+          git add -f deploy/sitio/web .sonarcloud.properties backend/api/revision.txt
           git commit -q -m "despliegue: master en ${GITHUB_SHA::7}" \
             -m "Sitio compilado con BACKEND_URL=$BACKEND_URL en la corrida $GITHUB_RUN_ID."
           git push --force origin despliegue
