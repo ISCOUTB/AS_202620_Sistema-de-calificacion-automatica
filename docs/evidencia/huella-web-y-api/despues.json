@@ -1,0 +1,185 @@
+{
+  "herramienta": "herramientas/medir_huella.py",
+  "revision": "24594424932c4dddf57384f5ecb69c465ecb17a9",
+  "inicio": "2026-11-30T01:12:30.376086+00:00",
+  "entorno": "local: procesos de Linux sin topes de CPU ni de memoria",
+  "limites_del_servidor": {
+    "api": {
+      "cpus": "0.50",
+      "memoria": "384M"
+    },
+    "worker": {
+      "cpus": "0.25",
+      "memoria": "96M"
+    },
+    "redis": {
+      "cpus": "0.25",
+      "memoria": "64M"
+    },
+    "db": {
+      "cpus": "0.50",
+      "memoria": "192M"
+    },
+    "web": {
+      "cpus": "0.25",
+      "memoria": "32M"
+    }
+  },
+  "sitio": {
+    "revision_compilada": "e8de66ab21828bb4bca3fc5441231d5608cae864",
+    "archivos": 40,
+    "bytes_en_disco": 43670254,
+    "primera_carga": [
+      {
+        "archivo": "index.html",
+        "bytes": 674,
+        "bytes_con_gzip": 376
+      },
+      {
+        "archivo": "flutter_bootstrap.js",
+        "bytes": 9974,
+        "bytes_con_gzip": 3840
+      },
+      {
+        "archivo": "main.dart.js",
+        "bytes": 3002705,
+        "bytes_con_gzip": 888812
+      },
+      {
+        "archivo": "manifest.json",
+        "bytes": 373,
+        "bytes_con_gzip": 240
+      },
+      {
+        "archivo": "assets/AssetManifest.bin.json",
+        "bytes": 654,
+        "bytes_con_gzip": 299
+      },
+      {
+        "archivo": "assets/FontManifest.json",
+        "bytes": 467,
+        "bytes_con_gzip": 184
+      },
+      {
+        "archivo": "assets/fonts/MaterialIcons-Regular.otf",
+        "bytes": 17544,
+        "bytes_con_gzip": 9256
+      },
+      {
+        "archivo": "assets/assets/fuentes/PlusJakartaSans-Regular.ttf",
+        "bytes": 128972,
+        "bytes_con_gzip": 57623
+      },
+      {
+        "archivo": "assets/assets/fuentes/PlusJakartaSans-Medium.ttf",
+        "bytes": 129180,
+        "bytes_con_gzip": 58567
+      },
+      {
+        "archivo": "assets/assets/fuentes/PlusJakartaSans-SemiBold.ttf",
+        "bytes": 129288,
+        "bytes_con_gzip": 58375
+      },
+      {
+        "archivo": "assets/assets/fuentes/PlusJakartaSans-Bold.ttf",
+        "bytes": 128988,
+        "bytes_con_gzip": 58608
+      },
+      {
+        "archivo": "assets/assets/fuentes/JetBrainsMono-Regular.ttf",
+        "bytes": 270224,
+        "bytes_con_gzip": 128089
+      }
+    ],
+    "primera_carga_bytes": 3819043,
+    "primera_carga_bytes_con_gzip": 1264269,
+    "canvaskit_desde": "www.gstatic.com (no sale del servidor)",
+    "nginx": {
+      "configuracion": "deploy/sitio/default.conf",
+      "worker_processes": "auto",
+      "procesos": 3,
+      "memoria_en_reposo_mib": 7.8,
+      "memoria_despues_mib": 8.3,
+      "memoria_maxima_mib": 8.3,
+      "primeras_cargas": 50,
+      "cpu_s": 0.07,
+      "bytes_de_una_primera_carga": {
+        "sin_compresion": 3819043,
+        "con_gzip": 1263457
+      }
+    }
+  },
+  "backend": {
+    "hojas": 200,
+    "bytes_subidos": 95703946,
+    "confirmacion_del_lote_s": 0.71,
+    "hojas_con_resultado": 200,
+    "tiempo_del_lote_s": 42.4,
+    "memoria_en_reposo": {
+      "api": {
+        "rss_mib": 87.2,
+        "anonima_mib": 67.0,
+        "maxima_mib": 87.2
+      },
+      "worker": {
+        "rss_mib": 68.4,
+        "anonima_mib": 37.2,
+        "maxima_mib": 68.4
+      },
+      "redis": {
+        "rss_mib": 12.9,
+        "anonima_mib": 2.7,
+        "maxima_mib": 12.9
+      }
+    },
+    "memoria_despues_del_lote": {
+      "api": {
+        "rss_mib": 197.0,
+        "anonima_mib": 176.8,
+        "maxima_mib": 197.0
+      },
+      "worker": {
+        "rss_mib": 112.9,
+        "anonima_mib": 69.7,
+        "maxima_mib": 112.9
+      },
+      "redis": {
+        "rss_mib": 13.2,
+        "anonima_mib": 3.0,
+        "maxima_mib": 13.2
+      }
+    },
+    "memoria_anonima_maxima_durante_el_lote_mib": {
+      "api": 176.8,
+      "worker": 69.7
+    },
+    "cpu_del_lote_s": {
+      "api": 3.7,
+      "worker": 51.8,
+      "redis": 0.2
+    },
+    "cpu_del_worker_por_hoja_s": 0.26,
+    "bytes_de_las_respuestas": {
+      "/health": {
+        "sin_compresion": 40,
+        "con_gzip": 40
+      },
+      "/examenes": {
+        "sin_compresion": 83,
+        "con_gzip": 83
+      },
+      "/examenes/000001/resultados": {
+        "sin_compresion": 49000,
+        "con_gzip": 7738
+      },
+      "/examenes/000001/panel": {
+        "sin_compresion": 6363,
+        "con_gzip": 1124
+      },
+      "/examenes/000001/revision": {
+        "sin_compresion": 310467,
+        "con_gzip": 14969
+      }
+    }
+  }
+}

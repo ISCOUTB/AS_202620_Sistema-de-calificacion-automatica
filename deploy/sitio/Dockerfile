@@ -13,6 +13,8 @@
 #
 # La misma imagen base que frontend/Dockerfile, que es el sitio del entorno local.
 FROM nginxinc/nginx-unprivileged:alpine
+# La configuración del sitio, con la compresión que la de la imagen no trae (ADR-0034).
+COPY default.conf /etc/nginx/conf.d/default.conf
 COPY provisional/ /usr/share/nginx/html/
 COPY web/ /usr/share/nginx/html/
 EXPOSE 8080

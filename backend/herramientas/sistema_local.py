@@ -63,13 +63,17 @@ def hojas_escaneadas(cantidad: int, semilla: int = 20261129) -> list[bytes]:
 
 
 def memoria_del_proceso(pid: int) -> dict[str, int]:
-    """La memoria residente actual (`VmRSS`) y la máxima que alcanzó (`VmHWM`), en KiB, de
-    `/proc/<pid>/status`. Es lo que cuenta el límite de memoria de un contenedor, salvo la caché
-    de archivos, que el contenedor también carga y aquí no aparece."""
+    """La memoria residente actual (`VmRSS`), la máxima que alcanzó (`VmHWM`) y la parte anónima
+    (`RssAnon`) y de archivos (`RssFile`) de la actual, en KiB, de `/proc/<pid>/status`.
+
+    `RssAnon` es la que no se puede devolver al disco: la que hace que el kernel mate el proceso
+    cuando pasa el límite de memoria del contenedor. `RssFile` son sobre todo las bibliotecas
+    (OpenCV, NumPy) mapeadas en memoria; el contenedor las carga, pero el kernel las puede soltar
+    bajo presión."""
     datos: dict[str, int] = {}
     for linea in Path(f"/proc/{pid}/status").read_text().splitlines():
         nombre, _, valor = linea.partition(":")
-        if nombre in ("VmRSS", "VmHWM"):
+        if nombre in ("VmRSS", "VmHWM", "RssAnon", "RssFile"):
             datos[nombre] = int(valor.split()[0])
     return datos
 

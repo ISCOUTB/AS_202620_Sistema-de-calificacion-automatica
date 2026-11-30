@@ -16,6 +16,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Response, UploadFile
 from fastapi import Path as EnLaRuta
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from api.esquemas import (
@@ -194,6 +195,12 @@ app.add_middleware(
     # presupuesto (ADR-0015) pero no sabe cuánto tiene que esperar el docente.
     expose_headers=["Retry-After"],
 )
+
+# Las respuestas JSON de más de 1 KB van comprimidas a quien acepta gzip (ADR-0034). La pantalla de
+# carga pide los resultados cada 3 s mientras espera notas, y la revisión de un lote de 200 pesa
+# 300 KB sin comprimir. Las imágenes (los recortes en PNG) no se comprimen: Starlette las excluye.
+# Va después de CORS para quedar por fuera de todo y comprimir también sus respuestas.
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 
 
 def obtener_almacen() -> AlmacenDeImagenes:
